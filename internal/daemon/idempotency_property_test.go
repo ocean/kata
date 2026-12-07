@@ -77,13 +77,14 @@ func runIdempotencyMachine(t *testing.T, client *http.Client, newProject func() 
 	t.Helper()
 	hegel.Test(t, func(ht *hegel.T) {
 		m := &idempotencyMachine{
-			propertyAPI: propertyAPI{client: client, urls: urls},
-			projects:    []int64{newProject(), newProject()},
-			cursors:     make([]int64, 2),
-			counts:      make([]int, 2),
-			creates:     map[projectKey]createReceipt{},
-			closes:      map[projectKey]closeReceipt{},
-			comments:    map[issueKey]commentReceipt{},
+			client:   client,
+			urls:     urls,
+			projects: []int64{newProject(), newProject()},
+			cursors:  make([]int64, 2),
+			counts:   make([]int, 2),
+			creates:  map[projectKey]createReceipt{},
+			closes:   map[projectKey]closeReceipt{},
+			comments: map[issueKey]commentReceipt{},
 		}
 		for p := range m.projects {
 			m.cursors[p] = m.feedHead(p)

@@ -66,13 +66,12 @@ type robustnessFixture struct {
 	linkID                 int64
 	revision               int64
 	contentRevision        int64
-	otherProjectQualifier  string
 	unknownULID, shortJunk string
 }
 
 type issueIdentity struct{ uid, shortID string }
 
-func newRobustnessFixture(ht *hegel.T, api *propertyAPI, projectID int64, n int) robustnessFixture {
+func newRobustnessFixture(_ *hegel.T, api *propertyAPI, projectID int64, n int) robustnessFixture {
 	f := robustnessFixture{projectID: projectID, unknownULID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", shortJunk: "zzzz"}
 	create := func(title string) issueIdentity {
 		status, body := api.doPath(http.MethodPost, projectPath(projectID)+"/issues",

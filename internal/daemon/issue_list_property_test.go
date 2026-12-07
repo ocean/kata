@@ -77,7 +77,7 @@ func TestIssueListRoutesMatchModelAcrossPostgresDaemonsProperty(t *testing.T) {
 func runIssueListMachine(t *testing.T, client *http.Client, newProject func() db.Project, urls ...string) {
 	t.Helper()
 	hegel.Test(t, func(ht *hegel.T) {
-		m := &issueListMachine{propertyAPI: propertyAPI{client: client, urls: urls}}
+		m := &issueListMachine{client: client, urls: urls}
 		for range 2 {
 			project := newProject()
 			m.projects = append(m.projects, project.ID)
@@ -555,7 +555,7 @@ func (m *issueListMachine) RuleSnapshotMatchesModel(tc hegel.TestCase) {
 			return false
 		}
 		if len(statuses) > 0 && !slices.Contains(statuses, "all") &&
-			!slices.Contains(statuses, issue.status) && !(slices.Contains(statuses, "ready") && issue.status == "open") {
+			!slices.Contains(statuses, issue.status) && (!slices.Contains(statuses, "ready") || issue.status != "open") {
 			return false
 		}
 		if len(owners) > 0 && !slices.Contains(owners, issue.owner) {

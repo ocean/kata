@@ -48,7 +48,7 @@ func runBoardIssueMachine(t *testing.T, client *http.Client, projectID int64, ur
 	cases := 0
 	hegel.Test(t, func(ht *hegel.T) {
 		cases++
-		machine := &boardIssueMachine{propertyAPI: propertyAPI{client: client, urls: urls}, projectID: projectID}
+		machine := &boardIssueMachine{client: client, urls: urls, projectID: projectID}
 		machine.ref = machine.createIssue(fmt.Sprintf("Property issue %d", cases))
 		hegel.RunStateful(ht, machine, hegel.WithStatefulStepCount(25))
 	}, hegel.WithTestCases(25), hegel.WithDatabase(t.TempDir()))
