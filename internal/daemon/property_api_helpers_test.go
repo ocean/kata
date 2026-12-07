@@ -48,6 +48,12 @@ func (a *propertyAPI) doAt(baseURL, method, path string, body any, ifMatch strin
 
 // doWithHeaders sends body as JSON, or as-is when it is a []byte.
 func (a *propertyAPI) doWithHeaders(baseURL, method, path string, body any, headers map[string]string) (int, []byte) {
+	status, _, out := a.doFull(baseURL, method, path, body, headers)
+	return status, out
+}
+
+// doFull is doWithHeaders that also returns the response headers.
+func (a *propertyAPI) doFull(baseURL, method, path string, body any, headers map[string]string) (int, http.Header, []byte) {
 	var reader io.Reader
 	if raw, ok := body.([]byte); ok {
 		reader = bytes.NewReader(raw)
@@ -77,7 +83,7 @@ func (a *propertyAPI) doWithHeaders(baseURL, method, path string, body any, head
 	if err != nil {
 		panic(err)
 	}
-	return resp.StatusCode, out
+	return resp.StatusCode, resp.Header, out
 }
 
 // newPostgresDaemons starts n daemons on one fresh PostgreSQL database with

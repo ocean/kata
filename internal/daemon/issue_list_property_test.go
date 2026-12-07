@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"maps"
@@ -10,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/testenv"
 	"hegel.dev/go/hegel"
@@ -36,13 +39,13 @@ func TestIssueListRoutesMatchModelProperty(t *testing.T) {
 	initLocalWorkspace(t, env, "example-workspace")
 	ctx := t.Context()
 	projects := 0
-	newProject := func() int64 {
+	newProject := func() db.Project {
 		projects++
 		project, err := env.DB.CreateProject(ctx, fmt.Sprintf("list-project-%d", projects))
 		if err != nil {
 			panic(err)
 		}
-		return project.ID
+		return project
 	}
 	runIssueListMachine(t, env.HTTP, newProject, env.URL)
 }
@@ -60,23 +63,25 @@ func TestIssueListRoutesMatchModelAcrossPostgresDaemonsProperty(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	projects := 0
-	newProject := func() int64 {
+	newProject := func() db.Project {
 		projects++
 		project, err := store.CreateProject(ctx, fmt.Sprintf("list-project-%d", projects))
 		if err != nil {
 			panic(err)
 		}
-		return project.ID
+		return project
 	}
 	runIssueListMachine(t, http.DefaultClient, newProject, urls...)
 }
 
-func runIssueListMachine(t *testing.T, client *http.Client, newProject func() int64, urls ...string) {
+func runIssueListMachine(t *testing.T, client *http.Client, newProject func() db.Project, urls ...string) {
 	t.Helper()
 	hegel.Test(t, func(ht *hegel.T) {
-		m := &issueListMachine{
-			propertyAPI: propertyAPI{client: client, urls: urls},
-			projects:    []int64{newProject(), newProject()},
+		m := &issueListMachine{propertyAPI: propertyAPI{client: client, urls: urls}}
+		for range 2 {
+			project := newProject()
+			m.projects = append(m.projects, project.ID)
+			m.projectUIDs = append(m.projectUIDs, project.UID)
 		}
 		hegel.RunStateful(ht, m, hegel.WithStatefulStepCount(40))
 	}, hegel.WithTestCases(100), hegel.WithDatabase(t.TempDir()))
@@ -96,13 +101,15 @@ type listIssue struct {
 	owner     string
 	labels    map[string]bool
 	attention string
+	parent    *listIssue
 }
 
 type issueListMachine struct {
 	propertyAPI
-	projects []int64
-	issues   []*listIssue // in creation order
-	log      []string
+	projects    []int64
+	projectUIDs []string
+	issues      []*listIssue // in creation order
+	log         []string
 }
 
 func (m *issueListMachine) fail(tc hegel.TestCase, format string, args ...any) {
@@ -213,7 +220,19 @@ func (m *issueListMachine) RuleAttention(tc hegel.TestCase) {
 
 func (m *issueListMachine) RuleCloseOrReopen(tc hegel.TestCase) {
 	issue := m.pick(tc)
+	if issue.status == "closed" && hegel.Draw(tc, hegel.WeightedBooleans(0.7)) {
+		// Mostly close another, so closed_limit has closed issues to page.
+		open := slices.DeleteFunc(slices.Clone(m.issues), func(i *listIssue) bool { return i.status != "open" })
+		if len(open) > 0 {
+			issue = open[hegel.Draw(tc, hegel.Integers(0, len(open)-1))]
+		}
+	}
 	if issue.status == "open" {
+		// A parent with open children refuses to close
+		// (parent_has_open_children); the relationship machine checks that.
+		if slices.ContainsFunc(m.issues, func(c *listIssue) bool { return c.parent == issue && c.status == "open" }) {
+			tc.Assume(false)
+		}
 		m.write(tc, "close "+issue.uid, http.MethodPost, m.issuePath(issue, "actions/close"), map[string]any{
 			"actor": "user-a", "reason": "done",
 			"message":  "Finished the list case; the generated checks pass.",
@@ -465,4 +484,250 @@ func (m *issueListMachine) dump() string {
 			i, issue.project, issue.status, priority, issue.owner, slices.Sorted(maps.Keys(issue.labels)), issue.attention))
 	}
 	return strings.Join(lines, "\n  ")
+}
+
+// RuleSetParent gives an issue a parent, possibly in the other project, or
+// removes its parent, through PATCH links_delta.
+func (m *issueListMachine) RuleSetParent(tc hegel.TestCase) {
+	child := m.pick(tc)
+	if child.parent != nil && hegel.Draw(tc, hegel.WeightedBooleans(0.3)) {
+		m.write(tc, "remove parent of "+child.uid, http.MethodPatch, m.issuePath(child, ""),
+			map[string]any{"actor": "user-a", "links_delta": map[string]any{"remove_parent": child.parent.uid}},
+			func() { child.parent = nil })
+		return
+	}
+	parent := m.pick(tc)
+	for p := parent; p != nil; p = p.parent {
+		if p == child {
+			tc.Assume(false) // would close a parent cycle
+		}
+	}
+	m.write(tc, "set parent of "+child.uid+" to "+parent.uid, http.MethodPatch, m.issuePath(child, ""),
+		map[string]any{"actor": "user-a", "links_delta": map[string]any{"set_parent": parent.uid}},
+		func() { child.parent = parent })
+}
+
+type snapshotView struct {
+	Collection []struct {
+		ID       int64      `json:"id"`
+		UID      string     `json:"uid"`
+		Status   string     `json:"status"`
+		Owner    *string    `json:"owner"`
+		Priority *int64     `json:"priority"`
+		Labels   []string   `json:"labels"`
+		ClosedAt *time.Time `json:"closed_at"`
+	} `json:"collection"`
+	ClosedTotal     *int `json:"closed_total"`
+	CollectionLinks []struct {
+		Type         string `json:"type"`
+		FromIssueUID string `json:"from_issue_uid"`
+		ToIssueUID   string `json:"to_issue_uid"`
+		FromStatus   string `json:"from_status"`
+	} `json:"collection_links"`
+}
+
+// The browser snapshot (docs/reference/http-api.md, Browser UI endpoints)
+// must agree with the model and with the list route: for a drawn status,
+// owner, and label filter (labels match any) in one project, collection
+// holds exactly the matching issues with the fields a read shows;
+// closed_limit keeps every open match and the closed_limit most recently
+// closed matches, newest close first, with closed_total counting all closed
+// matches; parent links in collection_links give each collection issue the
+// child counts the list route reports; and, unless the filter includes
+// ready, a repeated request with the returned ETag answers 304.
+func (m *issueListMachine) RuleSnapshotMatchesModel(tc hegel.TestCase) {
+	p := hegel.Draw(tc, hegel.Integers(0, 1))
+	statuses := hegel.Draw(tc, hegel.UniqueLists(hegel.SampledFrom([]string{"open", "closed", "ready", "all"})).MaxSize(2))
+	owners := hegel.Draw(tc, hegel.UniqueLists(hegel.SampledFrom(listOwners)).MaxSize(1))
+	labels := hegel.Draw(tc, hegel.UniqueLists(hegel.SampledFrom(listLabels)).MaxSize(2))
+	values := url.Values{"view": {"all"}, "project_uid": {m.projectUIDs[p]}, "limit": {"1000"}}
+	for _, s := range statuses {
+		values.Add("status", s)
+	}
+	for _, o := range owners {
+		values.Add("owner", o)
+	}
+	for _, l := range labels {
+		values.Add("label", l)
+	}
+	matches := func(issue *listIssue) bool {
+		if issue.project != p {
+			return false
+		}
+		if len(statuses) > 0 && !slices.Contains(statuses, "all") &&
+			!slices.Contains(statuses, issue.status) && !(slices.Contains(statuses, "ready") && issue.status == "open") {
+			return false
+		}
+		if len(owners) > 0 && !slices.Contains(owners, issue.owner) {
+			return false
+		}
+		if len(labels) > 0 && !slices.ContainsFunc(labels, func(l string) bool { return issue.labels[l] }) {
+			return false
+		}
+		return true
+	}
+	label := "snapshot?" + values.Encode()
+	full, etag := m.snapshot(tc, label, values)
+	var got, want []string
+	for _, row := range full.Collection {
+		got = append(got, row.UID)
+	}
+	for _, issue := range m.issues {
+		if matches(issue) {
+			want = append(want, issue.uid)
+		}
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		m.fail(tc, "%s: collection %v, model expects %v\nmodel: %s", label, m.indexes(got), m.indexes(want), m.dump())
+	}
+	for _, row := range full.Collection {
+		issue := m.issues[m.indexes([]string{row.UID})[0]]
+		owner := ""
+		if row.Owner != nil {
+			owner = *row.Owner
+		}
+		if row.Status != issue.status || owner != issue.owner || !priorityEqualProperty(row.Priority, issue.priority) ||
+			!slices.Equal(slices.Sorted(slices.Values(row.Labels)), slices.Sorted(maps.Keys(issue.labels))) {
+			m.fail(tc, "%s: row %s reads %+v, model holds %+v", label, row.UID, row, *issue)
+		}
+	}
+	m.checkChildCounts(tc, label, p, full)
+
+	// A ready filter depends on the clock (expiring assignments, due
+	// schedules), so its validator carries the read time and never repeats.
+	if !slices.Contains(statuses, "ready") {
+		if status, body := m.snapshotStatus(values, etag); etag == "" || status != http.StatusNotModified {
+			m.fail(tc, "%s: If-None-Match with the ETag %q just returned answered %d, want 304: %s", label, etag, status, body)
+		}
+	}
+
+	// closed_limit pages the closed matches. Drawn filters rarely leave
+	// more than one closed match, so half the time page the whole project.
+	if hegel.Draw(tc, hegel.WeightedBooleans(0.5)) {
+		values = url.Values{"view": {"all"}, "project_uid": {m.projectUIDs[p]}, "limit": {"1000"}}
+		label = "snapshot?" + values.Encode()
+		full, _ = m.snapshot(tc, label, values)
+	}
+	type closed struct {
+		uid string
+		at  time.Time
+		id  int64
+	}
+	var allClosed []closed
+	var wantOpen []string
+	for _, row := range full.Collection {
+		if row.Status == "closed" {
+			if row.ClosedAt == nil {
+				m.fail(tc, "%s: closed row %s has no closed_at", label, row.UID)
+			}
+			allClosed = append(allClosed, closed{row.UID, *row.ClosedAt, row.ID})
+		} else {
+			wantOpen = append(wantOpen, row.UID)
+		}
+	}
+	slices.SortFunc(allClosed, func(a, b closed) int {
+		return cmp.Or(b.at.Compare(a.at), cmp.Compare(b.id, a.id))
+	})
+	// Up to every closed match, so the limit often cuts the closed set.
+	k := hegel.Draw(tc, hegel.Integers(1, max(1, len(allClosed))))
+	values.Set("closed_limit", strconv.Itoa(k))
+	paged, _ := m.snapshot(tc, label+"&closed_limit="+strconv.Itoa(k), values)
+	var wantClosed []string
+	for _, c := range allClosed[:min(k, len(allClosed))] {
+		wantClosed = append(wantClosed, c.uid)
+	}
+	var gotOpen, gotClosed []string
+	for _, row := range paged.Collection {
+		if row.Status == "closed" {
+			gotClosed = append(gotClosed, row.UID)
+		} else {
+			gotOpen = append(gotOpen, row.UID)
+		}
+	}
+	slices.Sort(gotOpen)
+	slices.Sort(wantOpen)
+	if !slices.Equal(gotOpen, wantOpen) || !slices.Equal(gotClosed, wantClosed) {
+		m.fail(tc, "%s with closed_limit=%d: open %v closed %v, want open %v closed %v (newest close first)",
+			label, k, m.indexes(gotOpen), m.indexes(gotClosed), m.indexes(wantOpen), m.indexes(wantClosed))
+	}
+	if paged.ClosedTotal == nil {
+		m.fail(tc, "%s with closed_limit=%d: no closed_total", label, k)
+	}
+	if *paged.ClosedTotal != len(allClosed) {
+		m.fail(tc, "%s with closed_limit=%d: closed_total %d, want %d", label, k, *paged.ClosedTotal, len(allClosed))
+	}
+	m.log = append(m.log, fmt.Sprintf("%s -> %d issues", label, len(full.Collection)))
+}
+
+// checkChildCounts counts parent links per collection issue and compares
+// them with the model and with child_counts from the list route.
+func (m *issueListMachine) checkChildCounts(tc hegel.TestCase, label string, p int, view snapshotView) {
+	type counts struct{ open, total int }
+	fromLinks := map[string]counts{}
+	for _, link := range view.CollectionLinks {
+		if link.Type != "parent" {
+			continue
+		}
+		c := fromLinks[link.ToIssueUID]
+		c.total++
+		if link.FromStatus == "open" {
+			c.open++
+		}
+		fromLinks[link.ToIssueUID] = c
+	}
+	m.route(tc)
+	status, body := m.doPath(http.MethodGet, projectPath(m.projects[p])+"/issues?sort=oldest&limit=0", nil, "")
+	var list struct {
+		Issues []struct {
+			UID         string `json:"uid"`
+			ChildCounts *struct {
+				Open  int `json:"open"`
+				Total int `json:"total"`
+			} `json:"child_counts"`
+		} `json:"issues"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &list) != nil {
+		m.fail(tc, "list project %d: %d %s", p, status, body)
+	}
+	fromList := map[string]counts{}
+	for _, issue := range list.Issues {
+		if issue.ChildCounts != nil {
+			fromList[issue.UID] = counts{issue.ChildCounts.Open, issue.ChildCounts.Total}
+		}
+	}
+	for _, row := range view.Collection {
+		var model counts
+		for _, child := range m.issues {
+			if child.parent != nil && child.parent.uid == row.UID {
+				model.total++
+				if child.status == "open" {
+					model.open++
+				}
+			}
+		}
+		if fromLinks[row.UID] != model || fromList[row.UID] != model {
+			m.fail(tc, "%s: issue %v has children %+v by collection_links and %+v by child_counts, model holds %+v",
+				label, m.indexes([]string{row.UID}), fromLinks[row.UID], fromList[row.UID], model)
+		}
+	}
+}
+
+// snapshotStatus asks the daemon that served the last snapshot again, with
+// If-None-Match.
+func (m *issueListMachine) snapshotStatus(values url.Values, ifNoneMatch string) (int, []byte) {
+	status, _, body := m.doFull(m.urls[m.current], http.MethodGet, "/api/v1/ui/snapshot?"+values.Encode(), nil,
+		map[string]string{"If-None-Match": ifNoneMatch})
+	return status, body
+}
+
+func (m *issueListMachine) snapshot(tc hegel.TestCase, label string, values url.Values) (snapshotView, string) {
+	m.route(tc)
+	status, header, body := m.doFull(m.urls[m.current], http.MethodGet, "/api/v1/ui/snapshot?"+values.Encode(), nil, nil)
+	var view snapshotView
+	if status != http.StatusOK || json.Unmarshal(body, &view) != nil {
+		m.fail(tc, "%s: %d %s", label, status, body)
+	}
+	return view, header.Get("ETag")
 }
