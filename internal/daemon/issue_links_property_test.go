@@ -58,10 +58,11 @@ func runLinkGraphMachine(t *testing.T, client *http.Client, projectID int64, url
 	hegel.Test(t, func(ht *hegel.T) {
 		cases++
 		m := &linkGraphMachine{
-			propertyAPI: propertyAPI{client: client, urls: urls},
-			projectID:   projectID,
-			parent:      map[int]int{},
-			edges:       map[linkEdge]bool{},
+			client:    client,
+			urls:      urls,
+			projectID: projectID,
+			parent:    map[int]int{},
+			edges:     map[linkEdge]bool{},
 		}
 		for i := range linkGraphIssues {
 			m.createIssue(fmt.Sprintf("Relationship case %d issue %d", cases, i))
@@ -401,7 +402,7 @@ func (m *linkGraphMachine) RuleUnlinkWithDelete(tc hegel.TestCase) {
 		links = append(links, held{"parent", c, p})
 	}
 	for e := range m.edges {
-		links = append(links, held{e.kind, e.a, e.b})
+		links = append(links, held(e))
 	}
 	slices.SortFunc(links, func(x, y held) int {
 		return cmp.Or(strings.Compare(x.kind, y.kind), cmp.Compare(x.a, y.a), cmp.Compare(x.b, y.b))
@@ -438,7 +439,7 @@ func (m *linkGraphMachine) RuleUnlinkWithDelete(tc hegel.TestCase) {
 				if pick.kind == "parent" {
 					delete(m.parent, pick.a)
 				} else {
-					delete(m.edges, linkEdge{pick.kind, pick.a, pick.b})
+					delete(m.edges, linkEdge(pick))
 				}
 			}
 		}
