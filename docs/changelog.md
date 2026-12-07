@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-06
+last_edited: 2026-12-07
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -51,6 +51,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   handled, reopen, or close through the completion form. **Ask…** sends the
   owner a `kata notify` request. Done loads closed issues 30 at a time (daemon
   API 0.96.0). See [Work on a board](guide/web-ui.md#work-on-a-board).
+- Creating or changing a recurrence with a numbered `BYDAY` outside `-5` to `5`
+  in a `FREQ=MONTHLY` rule, or a `FREQ=YEARLY` rule with `BYMONTH` (such as
+  `FREQ=MONTHLY;BYDAY=-6MO`), now fails with a `validation` error instead of
+  dropping the connection. `BYEASTER` is refused the same way. Rule expansion
+  also turns any other rrule-go panic into an error. See
+  [Repeat an issue](reference/cli.md#repeat-an-issue).
 
 ## 0.25.0
 <small>2026-12-04</small>

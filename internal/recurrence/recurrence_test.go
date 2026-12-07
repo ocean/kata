@@ -76,3 +76,70 @@ func TestWalk_StripsSubDailyOccurrences(t *testing.T) {
 	require.NotNil(t, next2)
 	assert.Equal(t, "2026-05-16", *next2, "25th hourly occurrence crosses into the next day")
 }
+
+// rrule-go v1.8.2 indexes its weekday mask without a bounds check when a
+// month-scoped BYDAY ordinal leaves the month (n <= -6 or n >= 8), and its
+// Easter mask when BYEASTER moves outside the year. Walk must reject those
+// rules with an error instead of panicking during expansion.
+func TestWalk_RejectsRulesThatCrashExpansion(t *testing.T) {
+	rules := []string{
+		"FREQ=MONTHLY;BYDAY=-6MO",
+		"FREQ=MONTHLY;BYDAY=10MO",
+		"FREQ=MONTHLY;BYDAY=53MO",
+		"FREQ=MONTHLY;BYDAY=1FR,-53MO",
+		"FREQ=YEARLY;BYMONTH=12;BYDAY=8MO",
+		"FREQ=YEARLY;BYMONTH=1;BYDAY=-6MO",
+		"FREQ=DAILY;BYEASTER=-100",
+	}
+	for _, rule := range rules {
+		t.Run(rule, func(t *testing.T) {
+			var (
+				next *string
+				err  error
+			)
+			require.NotPanics(t, func() {
+				next, err = Walk(rule, "2026-05-15", "UTC", "2026-05-15")
+			})
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "expand rrule", "rejected up front, not by the panic guard")
+			assert.Nil(t, next)
+		})
+	}
+}
+
+// Month-scoped ordinals 6 and 7 do not panic, but no date can match them,
+// so they are rejected with the other out-of-range ordinals instead of
+// scanning to rrule-go's year limit.
+func TestWalk_RejectsMonthScopedOrdinalsBeyondFive(t *testing.T) {
+	for _, rule := range []string{"FREQ=MONTHLY;BYDAY=6MO", "FREQ=YEARLY;BYMONTH=3;BYDAY=-7TU"} {
+		_, err := Walk(rule, "2026-05-15", "UTC", "2026-05-15")
+		require.ErrorContains(t, err, "BYDAY ordinal", rule)
+	}
+}
+
+func TestWalk_AcceptsInRangeOrdinals(t *testing.T) {
+	cases := []struct {
+		rule string
+		want string
+	}{
+		{"FREQ=MONTHLY;BYDAY=5FR", "2026-05-29"},
+		{"FREQ=MONTHLY;BYDAY=-5FR", "2026-05-01"},
+		{"FREQ=YEARLY;BYMONTH=6;BYDAY=1MO", "2026-06-01"},
+		// Without BYMONTH a YEARLY ordinal counts within the whole year.
+		{"FREQ=YEARLY;BYDAY=53TH", "2026-12-31"},
+		{"FREQ=YEARLY;BYDAY=-53TH", "2032-01-01"},
+	}
+	for _, c := range cases {
+		t.Run(c.rule, func(t *testing.T) {
+			next, err := Walk(c.rule, "2026-05-01", "UTC", "2026-04-30")
+			require.NoError(t, err)
+			require.NotNil(t, next)
+			assert.Equal(t, c.want, *next)
+		})
+	}
+}
+
+func TestRecoverExpansion_TurnsPanicIntoError(t *testing.T) {
+	err := recoverExpansion(func() error { panic("boom") })
+	require.ErrorContains(t, err, "boom")
+}

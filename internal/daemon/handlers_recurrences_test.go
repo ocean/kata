@@ -405,6 +405,35 @@ func TestCreateRecurrence_InvalidInputsReturn400(t *testing.T) {
 	}
 }
 
+// TestCreateRecurrence_OrdinalThatCrashesExpansionReturns400 pins that a
+// month-scoped BYDAY ordinal rrule-go cannot expand is a validation error,
+// not a handler panic that drops the connection, and that the daemon keeps
+// serving afterwards.
+func TestCreateRecurrence_OrdinalThatCrashesExpansionReturns400(t *testing.T) {
+	env := testenv.New(t)
+	p := seedProject(t, env, "spoke-project")
+	path := fmt.Sprintf("/api/v1/projects/%d/recurrences", p.ID)
+	for _, rule := range []string{"FREQ=MONTHLY;BYDAY=-6MO", "FREQ=MONTHLY;BYDAY=10MO", "FREQ=MONTHLY;BYDAY=53MO"} {
+		response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{
+			"actor": "user-a", "rrule": rule, "dtstart": "2026-05-15", "timezone": "UTC",
+			"template": map[string]string{"title": "Monthly review"},
+		}, nil)
+		assertAPIError(t, response.StatusCode, raw, http.StatusBadRequest, "validation")
+		assert.Contains(t, string(raw), "BYDAY ordinal", rule)
+	}
+
+	response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{
+		"actor": "user-a", "rrule": "FREQ=MONTHLY;BYDAY=-1MO", "dtstart": "2026-05-15", "timezone": "UTC",
+		"template": map[string]string{"title": "Monthly review"},
+	}, nil)
+	require.Equal(t, http.StatusCreated, response.StatusCode, string(raw))
+	recurrences, err := env.DB.ListRecurrencesByProject(t.Context(), p.ID)
+	require.NoError(t, err)
+	require.Len(t, recurrences, 1)
+	require.NotNil(t, recurrences[0].NextOccurrenceKey)
+	assert.Equal(t, "2026-05-25", *recurrences[0].NextOccurrenceKey)
+}
+
 // TestPatchRecurrence_InvalidInputsReturn400 covers the patch-side
 // ErrInvalidRecurrence → 400 mapping: the effective (rrule, dtstart, tz)
 // triple plus template invariants (non-blank title, object metadata) are

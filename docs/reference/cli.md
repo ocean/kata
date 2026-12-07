@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-05
+last_edited: 2026-12-07
 ---
 
 # CLI reference
@@ -1415,7 +1415,9 @@ changed after the CLI read it, Kata writes nothing and the error reports the
 recurrence's current rule.
 
 Kata sends the rule as written; the daemon is the only validator, and the CLI
-prints its error. Kata picks the timezone from `--timezone` first. If you omit
+prints its error. A numbered `BYDAY` such as `-1FR` must be between `-5` and
+`5` in a `FREQ=MONTHLY` rule or a `FREQ=YEARLY` rule with `BYMONTH`, and
+`BYEASTER` is not accepted. Kata picks the timezone from `--timezone` first. If you omit
 it, Kata falls back to the recurrence's own zone when changing an existing
 recurrence, then the issue's `timezone` metadata, then the daemon's default
 timezone, then your own IANA zone (`TZ`, then the zone named by the

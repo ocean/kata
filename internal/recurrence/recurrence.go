@@ -5,6 +5,7 @@ package recurrence
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/teambition/rrule-go"
@@ -12,9 +13,13 @@ import (
 
 const dateFmt = "2006-01-02"
 
+// maxMonthOrdinal is the largest BYDAY ordinal that can name a weekday
+// inside one month: no month has a sixth Monday.
+const maxMonthOrdinal = 5
+
 // Walk returns the next occurrence date strictly after `after`.
 // Returns (nil, nil) when the series is exhausted (UNTIL/COUNT reached).
-// Returns (nil, err) when the rule cannot be parsed.
+// Returns (nil, err) when the rule cannot be parsed or expanded.
 func Walk(rule, dtstart, tz, after string) (*string, error) {
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
@@ -29,9 +34,25 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 		return nil, fmt.Errorf("parse after %q: %w", after, err)
 	}
 
+	var next *string
+	err = recoverExpansion(func() error {
+		var walkErr error
+		next, walkErr = walk(rule, dt, loc, afterDate)
+		return walkErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
+func walk(rule string, dt time.Time, loc *time.Location, afterDate time.Time) (*string, error) {
 	opt, err := rrule.StrToROption(rule)
 	if err != nil {
 		return nil, fmt.Errorf("parse rrule %q: %w", rule, err)
+	}
+	if err := checkExpandable(rule, opt); err != nil {
+		return nil, err
 	}
 	opt.Dtstart = dt
 	r, err := rrule.NewRRule(*opt)
@@ -57,6 +78,43 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 		n = r.After(n, false)
 	}
 	return nil, nil
+}
+
+// checkExpandable rejects parts that rrule-go v1.8.2 parses but cannot
+// expand. A month-scoped BYDAY ordinal (FREQ=MONTHLY, or FREQ=YEARLY with
+// BYMONTH) of -6 or below, or 8 and above, indexes past rrule-go's weekday
+// mask and panics; 6 and 7 never match a date. BYEASTER is a non-RFC
+// extension whose mask index panics for offsets that leave the year.
+func checkExpandable(rule string, opt *rrule.ROption) error {
+	if len(opt.Byeaster) > 0 {
+		return fmt.Errorf("parse rrule %q: BYEASTER is not supported", rule)
+	}
+	monthScoped := opt.Freq == rrule.MONTHLY || opt.Freq == rrule.YEARLY && len(opt.Bymonth) > 0
+	if !monthScoped {
+		return nil
+	}
+	for _, day := range opt.Byweekday {
+		if n := day.N(); n > maxMonthOrdinal || n < -maxMonthOrdinal {
+			scope := "FREQ=MONTHLY"
+			if opt.Freq == rrule.YEARLY {
+				scope = "FREQ=YEARLY with BYMONTH"
+			}
+			return fmt.Errorf("parse rrule %q: BYDAY ordinal %s is out of range; %s allows -%d to -1 and 1 to %d",
+				rule, strings.TrimPrefix(day.String(), "+"), scope, maxMonthOrdinal, maxMonthOrdinal)
+		}
+	}
+	return nil
+}
+
+// recoverExpansion runs fn and converts a panic inside rrule-go into an
+// error, so a rule the checks above miss cannot crash the daemon.
+func recoverExpansion(fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("expand rrule: %v", r)
+		}
+	}()
+	return fn()
 }
 
 // Next returns the first occurrence on or after dtstart — useful when
