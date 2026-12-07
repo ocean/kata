@@ -3,6 +3,8 @@ package vector_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -32,11 +34,24 @@ func TestPostgresRuntimeRoleSwitchesModelsWithoutCreate(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	_, err = admin.ExecContext(ctx, `CREATE ROLE vector_runtime_user LOGIN PASSWORD 'runtime-password'; GRANT USAGE ON SCHEMA vector_runtime TO vector_runtime_user; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA vector_runtime TO vector_runtime_user; GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA vector_runtime TO vector_runtime_user`)
+	runtimeRole := fmt.Sprintf("vector_runtime_user_%d", os.Getpid())
+	_, err = admin.ExecContext(ctx, fmt.Sprintf(`
+		CREATE ROLE %s LOGIN PASSWORD 'runtime-password';
+		GRANT USAGE ON SCHEMA vector_runtime TO %s;
+		GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA vector_runtime TO %s;
+		GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA vector_runtime TO %s;
+`, runtimeRole, runtimeRole, runtimeRole, runtimeRole)) // #nosec G201 -- role is a fixed prefix plus process ID.
 	require.NoError(t, err)
+	t.Cleanup(func() {
+		// t.Context() is already canceled when cleanup runs.
+		_, err := admin.ExecContext(context.WithoutCancel(t.Context()), fmt.Sprintf(
+			`DROP OWNED BY %s; DROP ROLE %s`, runtimeRole, runtimeRole,
+		)) // #nosec G201 -- role is a fixed prefix plus process ID.
+		require.NoError(t, err, "roles are cluster-wide and outlive the test database")
+	})
 	config, err := pgx.ParseConfig(dsn)
 	require.NoError(t, err)
-	config.User, config.Password = "vector_runtime_user", "runtime-password"
+	config.User, config.Password = runtimeRole, "runtime-password"
 	config.RuntimeParams["search_path"] = "vector_runtime, public"
 	runtimeDB := stdlib.OpenDB(*config)
 	t.Cleanup(func() { _ = runtimeDB.Close() })
