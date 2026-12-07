@@ -934,7 +934,10 @@ func mergeMetadataObject(
 	for key, fromVal := range from {
 		seen[key] = struct{}{}
 		toVal, ok := to[key]
-		if !ok || string(toVal) == "null" {
+		// Only structural absence deletes a nested path; a nested JSON null is a
+		// real value, matching what direct writes store. The top-level
+		// clear-this-key null is handled by applyMetadataDiff.
+		if !ok {
 			delete(current, key)
 			continue
 		}
@@ -948,10 +951,6 @@ func mergeMetadataObject(
 	}
 	for key, toVal := range to {
 		if _, ok := seen[key]; ok {
-			continue
-		}
-		if string(toVal) == "null" {
-			delete(current, key)
 			continue
 		}
 		if rawJSONObject(toVal) && metadataObjectMergeable(current[key], nil, toVal) {

@@ -5963,3 +5963,52 @@ func TestSyncFederationApplyRecordsAnMCPEventsRematch(t *testing.T) {
 	assert.LessOrEqual(t, from, local, "the record covers the applied event")
 	assert.GreaterOrEqual(t, through, local, "the record covers the applied event")
 }
+
+// Metadata deletion keys off structural absence, never off a nested JSON null:
+// the hub stores nested nulls verbatim, so a spoke folding the same events must
+// end with identical metadata.
+func TestSyncFederationOncePreservesNestedNullMetadata(t *testing.T) {
+	ctx := t.Context()
+	hub := testenv.New(t)
+	spoke := testenv.New(t)
+	hubProject, err := hub.DB.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "t", Author: "tester"})
+	require.NoError(t, err)
+
+	var meta api.ProjectFederationBody
+	postJSON(t, hub.URL, "/api/v1/projects/"+strconv.FormatInt(hubProject.ID, 10)+"/federation/enable",
+		map[string]any{"actor": "tester"}, &meta)
+	created, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		Token: "pull-token", SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &hubProject.ID,
+		Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+	var replica api.CreateFederationReplicaResponseBody
+	postJSON(t, spoke.URL, "/api/v1/federation/replicas", map[string]any{
+		"hub_url": hub.URL, "hub_project_id": hubProject.ID, "hub_project_uid": meta.ProjectUID,
+		"project_name": meta.ProjectName, "replay_horizon_event_id": meta.ReplayHorizonEventID, "actor": "tester",
+	}, &replica)
+	credential := config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: created.Token}
+
+	for _, settings := range []string{
+		`{"extra":null,"size":1}`,
+		`{"extra":2,"size":null}`,
+	} {
+		_, err = hub.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+			IssueID: issue.ID, Actor: "tester",
+			Patch: map[string]jsontext.Value{"settings": jsontext.Value(settings)},
+		})
+		require.NoError(t, err)
+		hubIssue, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"settings":`+settings+`}`, string(hubIssue.Metadata))
+
+		binding, err := spoke.DB.FederationBindingByProject(ctx, replica.Project.ID)
+		require.NoError(t, err)
+		require.NoError(t, SyncFederationOnce(ctx, spoke.DB, binding, credential))
+		mirrored, err := spoke.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		require.JSONEq(t, string(hubIssue.Metadata), string(mirrored.Metadata))
+	}
+}

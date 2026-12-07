@@ -408,6 +408,75 @@ func TestFold_MetadataDiffsMergeNestedObjectPaths(t *testing.T) {
 	require.JSONEq(t, `{"settings":{"theme":"dark","size":2}}`, string(got.IssueMetadata["issue-1"]))
 }
 
+// The design contract keys metadata deletion off structural absence: a nested
+// leaf whose `to` value is JSON null is a real value, and only a top-level null
+// clears a key. Direct writes store nested nulls verbatim, so the fold must too.
+func TestFold_MetadataDiffsPreserveNestedNull(t *testing.T) {
+	created := `{"uid":"issue-1","short_id":"abcd","title":"t","body":"","author":"agent","status":"open","metadata":%s,"created_at":"2026-05-23T12:00:00.000Z"}`
+	cases := []struct {
+		name    string
+		initial string
+		diffs   []string
+		want    string
+	}{
+		{
+			name:    "nested null added to new key",
+			initial: `{}`,
+			diffs:   []string{`{"settings":{"from":null,"to":{"extra":null}}}`},
+			want:    `{"settings":{"extra":null}}`,
+		},
+		{
+			name:    "nested null added beside existing leaf",
+			initial: `{"settings":{"size":1}}`,
+			diffs:   []string{`{"settings":{"from":{"size":1},"to":{"size":1,"extra":null}}}`},
+			want:    `{"settings":{"size":1,"extra":null}}`,
+		},
+		{
+			name:    "nested value changed to null",
+			initial: `{"settings":{"extra":1,"size":1}}`,
+			diffs:   []string{`{"settings":{"from":{"extra":1,"size":1},"to":{"extra":null,"size":1}}}`},
+			want:    `{"settings":{"extra":null,"size":1}}`,
+		},
+		{
+			name:    "nested null replaced by value and back",
+			initial: `{"settings":{"extra":null}}`,
+			diffs: []string{
+				`{"settings":{"from":{"extra":null},"to":{"extra":1}}}`,
+				`{"settings":{"from":{"extra":1},"to":{"extra":null}}}`,
+			},
+			want: `{"settings":{"extra":null}}`,
+		},
+		{
+			name:    "deeply nested null preserved",
+			initial: `{}`,
+			diffs:   []string{`{"settings":{"from":null,"to":{"inner":{"extra":null}}}}`},
+			want:    `{"settings":{"inner":{"extra":null}}}`,
+		},
+		{
+			name:    "nested key absent in to is removed",
+			initial: `{"settings":{"extra":null,"size":1}}`,
+			diffs:   []string{`{"settings":{"from":{"extra":null,"size":1},"to":{"size":1}}}`},
+			want:    `{"settings":{"size":1}}`,
+		},
+		{
+			name:    "top-level null clears key",
+			initial: `{"settings":{"extra":null},"area":"api"}`,
+			diffs:   []string{`{"settings":{"from":{"extra":null},"to":null}}`},
+			want:    `{"area":"api"}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			events := []FoldEvent{testEvent("issue.created", 1, fmt.Sprintf(created, tc.initial))}
+			for i, diff := range tc.diffs {
+				events = append(events, testEvent("issue.metadata_updated", int64(i+2), `{"diff":`+diff+`}`))
+			}
+			got := FoldEvents(events)
+			require.JSONEq(t, tc.want, string(got.IssueMetadata["issue-1"]))
+		})
+	}
+}
+
 func TestFold_MetadataDiffsProduceDeterministicJSON(t *testing.T) {
 	events := []FoldEvent{
 		testEvent("issue.created", 1, `{"uid":"issue-1","short_id":"abcd","title":"t","body":"","author":"agent","status":"open","metadata":{"z":1},"created_at":"2026-05-23T12:00:00.000Z"}`),

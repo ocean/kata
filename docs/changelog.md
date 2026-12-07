@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-06
+last_edited: 2026-12-07
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Federated replicas now keep `null` values nested inside issue and project
+  metadata objects, so a spoke shows the same metadata as its hub (for example
+  `{"settings":{"extra":null}}` instead of `{"settings":{}}`). Patching a
+  top-level key to `null` still removes the key. See
+  [metadata merge semantics](design/federation.md#metadata-merge-semantics).
 - See live cost for a recorded cron run with `kata cron run usage` when the serving daemon is configured for AgentsView v0.47.0 or v0.48.0. Doctor checks the configured source.
 
 - Follow exact-recipient attention requests with `kata inbox --watch` (polling every 5s by default, configurable down to 1s with `--interval`). Watch emits the initial backlog and changed requests as NDJSON with `--json` (including stable `issue_uid` and `project_uid`), coalesces unchanged requests and repeated warnings, surfaces oversized rows with `oversized: true` / `oversized=true`, and requires daemon API 0.43.0 or newer. See [watch an exact inbox](reference/cli.md#watch-an-exact-inbox).
