@@ -21,9 +21,7 @@ func TestPageClosedUIIssuesMatchesReferenceProperty(t *testing.T) {
 		ids := hegel.Draw(ht, hegel.UniqueLists(hegel.Integers[int64](1, 1000)).MinSize(count).MaxSize(count))
 		issues := make([]db.UIIssue, count)
 		for i, id := range ids {
-			issue := db.UIIssue{}
-			issue.ID = id
-			issue.Status = "open"
+			issue := db.UIIssue{Issue: db.Issue{ID: id, Status: "open"}}
 			if hegel.Draw(ht, hegel.Booleans()) {
 				issue.Status = "closed"
 				if hegel.Draw(ht, hegel.WeightedBooleans(0.85)) {
