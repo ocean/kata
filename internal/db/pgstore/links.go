@@ -25,7 +25,7 @@ var linkConstraintErrors = map[string]error{
 func (s *Store) CreateLink(ctx context.Context, params db.CreateLinkParams) (db.Link, error) {
 	var link db.Link
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		if err := prepareLinkInsertTx(ctx, tx, params, false); err != nil {
+		if err := prepareLinkInsertTx(ctx, tx, params, skipParentCycleCheck); err != nil {
 			return err
 		}
 		var err error
@@ -65,7 +65,7 @@ func (s *Store) CreateLinkAndEvent(
 		}
 		params.Author = actor
 		eventParams.Actor = actor
-		if err := prepareLinkInsertTx(ctx, tx, params, true); err != nil {
+		if err := prepareLinkInsertTx(ctx, tx, params, parentCycleBeforeExistingParent); err != nil {
 			return err
 		}
 		// The peer of the event issue is the add-side target; its project
@@ -274,11 +274,29 @@ func insertLinkTx(ctx context.Context, tx *sql.Tx, params db.CreateLinkParams) (
 	return link, mapSQLError(err, linkConstraintErrors)
 }
 
+// parentCycleCheck selects whether and when prepareLinkInsertTx walks the
+// prospective parent's ancestry for a cycle.
+type parentCycleCheck int
+
+const (
+	// skipParentCycleCheck leaves cycle detection to the caller.
+	skipParentCycleCheck parentCycleCheck = iota
+	// parentCycleBeforeExistingParent reports a cycle ahead of an existing
+	// parent, matching SQLite and the replace path: replacing the parent
+	// cannot make a cycle-closing edge valid, so a parent_already_set
+	// conflict would point the caller at the wrong fix.
+	parentCycleBeforeExistingParent
+	// parentCycleAfterExistingParent reports an existing parent first. Source
+	// imports that preserve local parent conflicts skip on that error, so the
+	// local parent wins whether or not the incoming edge would also cycle.
+	parentCycleAfterExistingParent
+)
+
 func prepareLinkInsertTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	params db.CreateLinkParams,
-	checkParentCycle bool,
+	cycleCheck parentCycleCheck,
 ) error {
 	if params.FromIssueID == params.ToIssueID {
 		return db.ErrSelfLink
@@ -292,6 +310,11 @@ func prepareLinkInsertTx(
 	if _, err := tx.ExecContext(ctx,
 		`SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashint8($1))`, params.FromIssueID); err != nil {
 		return mapSQLError(err, nil)
+	}
+	if cycleCheck == parentCycleBeforeExistingParent {
+		if err := assertNoParentCycleTx(ctx, tx, params.FromIssueID, params.ToIssueID); err != nil {
+			return err
+		}
 	}
 	var currentParentID int64
 	err := tx.QueryRowContext(ctx,
@@ -307,7 +330,7 @@ func prepareLinkInsertTx(
 	if !errors.Is(err, sql.ErrNoRows) {
 		return mapSQLError(err, nil)
 	}
-	if checkParentCycle {
+	if cycleCheck == parentCycleAfterExistingParent {
 		return assertNoParentCycleTx(ctx, tx, params.FromIssueID, params.ToIssueID)
 	}
 	return nil

@@ -63,3 +63,46 @@ func RunParentReplacementMissingExpectedLink(t *testing.T, store db.Storage) {
 	_, err = store.ParentOf(ctx, child.ID)
 	require.ErrorIs(t, err, db.ErrNotFound, "a failed replacement must not install the new parent")
 }
+
+// RunParentCycleBeforeExistingParent checks that adding a parent that is a
+// descendant of an issue which already has a parent reports the cycle, not
+// the existing parent. Replacing the parent cannot make that edge valid, so
+// a conflict that suggests replace=true would mislead the caller.
+func RunParentCycleBeforeExistingParent(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	newIssue := func(title string) db.Issue {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: title, Author: "user-a",
+		})
+		require.NoError(t, err)
+		return issue
+	}
+	setParent := func(child, parent db.Issue) (db.Link, error) {
+		link, _, err := store.CreateLinkAndEvent(ctx, db.CreateLinkParams{
+			FromIssueID: child.ID, ToIssueID: parent.ID, Type: "parent", Author: "user-a",
+		}, db.LinkEventParams{
+			EventType: "issue.linked", EventIssueID: child.ID,
+			FromShortID: child.ShortID, FromUID: child.UID,
+			ToShortID: parent.ShortID, ToUID: parent.UID, Actor: "user-a",
+		})
+		return link, err
+	}
+	middle := newIssue("Middle task")
+	top := newIssue("Top task")
+	bottom := newIssue("Bottom task")
+	topLink, err := setParent(middle, top)
+	require.NoError(t, err)
+	_, err = setParent(bottom, middle)
+	require.NoError(t, err)
+
+	_, err = setParent(middle, bottom)
+	require.ErrorIs(t, err, db.ErrParentCycle)
+	require.NotErrorIs(t, err, db.ErrParentAlreadySet)
+
+	current, err := store.ParentOf(ctx, middle.ID)
+	require.NoError(t, err)
+	require.Equal(t, topLink.ID, current.ID, "a rejected cycle must keep the existing parent")
+}

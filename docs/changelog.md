@@ -51,6 +51,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   handled, reopen, or close through the completion form. **Ask…** sends the
   owner a `kata notify` request. Done loads closed issues 30 at a time (daemon
   API 0.96.0). See [Work on a board](guide/web-ui.md#work-on-a-board).
+- On a PostgreSQL daemon, setting an issue's parent to one of its own
+  descendants now returns the `validation` parent-cycle error, as SQLite does,
+  even when the issue already has a parent. It used to return
+  `parent_already_set`, whose `replace=true` hint could not help.
 
 ## 0.25.0
 <small>2026-12-04</small>

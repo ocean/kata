@@ -101,7 +101,7 @@ func (s *Store) ReplaceParentAndEvents(
 		if deletedRows != 1 {
 			return db.ErrParentMismatch
 		}
-		if err := prepareLinkInsertTx(ctx, tx, input.Link, true); err != nil {
+		if err := prepareLinkInsertTx(ctx, tx, input.Link, parentCycleBeforeExistingParent); err != nil {
 			return err
 		}
 		result.Link, err = insertLinkTx(ctx, tx, input.Link)

@@ -264,6 +264,10 @@ var storageScenarios = []scenario{
 		RunParentReplacementMissingExpectedLink(t, store)
 		return nil
 	}},
+	{name: "parent cycle before existing parent", methods: []string{"CreateProject", "CreateIssue", "CreateLinkAndEvent", "ParentOf"}, run: func(t *testing.T, store db.Storage) error {
+		RunParentCycleBeforeExistingParent(t, store)
+		return nil
+	}},
 	{name: "local comment replies", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "CloseIssue", "SoftDeleteIssue", "CommentsByIssue"}, run: checkLocalCommentReplies},
 	{name: "concurrent local comment replies", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "CommentsByIssue"}, run: checkConcurrentLocalCommentReplies},
 	{name: "comment read graph", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "IssueByID", "MoveIssueProject", "PurgeIssue"}, run: checkCommentReadGraph},

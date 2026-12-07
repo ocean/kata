@@ -336,7 +336,7 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 		linkParams := db.CreateLinkParams{
 			FromIssueID: fromID, ToIssueID: toID, Type: importLink.Type, Author: params.Actor,
 		}
-		if err := prepareLinkInsertTx(ctx, tx, linkParams, true); err != nil {
+		if err := prepareLinkInsertTx(ctx, tx, linkParams, parentCycleAfterExistingParent); err != nil {
 			if errors.Is(err, db.ErrParentAlreadySet) && params.PreserveLocalParentConflicts {
 				continue
 			}
