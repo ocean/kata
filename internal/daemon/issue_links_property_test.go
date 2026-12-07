@@ -364,6 +364,10 @@ func (m *linkGraphMachine) RuleLinkWithPost(tc hegel.TestCase) {
 		want = refusedWith(http.StatusPreconditionFailed)
 	case kind == "parent" && hasParent && current == to:
 		want = outcome{}
+	case kind == "parent" && hasParent && !replace && m.wouldCycle(from, to):
+		// Both refusals apply. SQLite checks the cycle first (400) and
+		// PostgreSQL the existing parent first (409); no contract orders them.
+		want = refusedWith(http.StatusBadRequest, http.StatusConflict)
 	case kind == "parent" && m.wouldCycle(from, to):
 		want = refusedWith(http.StatusBadRequest)
 	case kind == "parent" && hasParent && !replace:
