@@ -56,6 +56,8 @@ type scenario struct {
 }
 
 var storageScenarios = []scenario{
+	{name: "cron definition editors", methods: []string{"AdoptProjectIntoFederation", "PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows", "CronJobControlRead", "ListCronJobControlReads"}, run: checkCronDefinitionEditors},
+	{name: "cron definition editor retained history", methods: []string{"InsertRemoteEvent", "MaterializeFederatedProject", "CronJob", "CronWorkflow"}, runWithBackend: checkCronDefinitionEditorHistory},
 	{name: "former instance identities", methods: []string{"ImportReplay", "FormerInstanceUIDs", "ExportMeta", "ExportEvents"}, runWithBackend: checkFormerInstanceIdentities},
 	{name: "argv compatibility stored reads", methods: []string{"CreateProject", "PutCronWorkflow", "CronWorkflow", "CronWorkflowMetadata", "ListCronWorkflows", "PutCronJob", "ObserveCronRun"}, runWithBackend: checkArgvCompatStoredReads},
 	{name: "argv retained materialization", methods: []string{"CreateProject"}, runWithBackend: checkArgvCompatRetainedMaterialization},
@@ -91,7 +93,7 @@ var storageScenarios = []scenario{
 	{name: "recurring adoption refusal", run: checkRecurringAdoptionRefusal},
 	{name: "recurring moved child adoption refusal", methods: []string{"CreateProject", "CreateIssue", "PutCronJob", "DispatchRecurringCron", "IssueByUID", "MoveIssueProject", "AdoptProjectIntoFederation", "EnableProjectFederation", "ReadFederation", "MaxEventID", "ProjectByUID"}, run: checkRecurringMovedChildAdoptionRefusal},
 	{name: "recurring template protection", run: checkRecurringTemplateProtection},
-	{name: "recurring feature probe candidates", run: checkRecurringFeatureProbeCandidates},
+	{name: "recurring feature probe candidates", runWithBackend: checkRecurringFeatureProbeCandidates},
 	{name: "recurring recovery", runWithBackend: checkRecurringRecovery},
 	{name: "recurring parent project move", methods: []string{"CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "IssueByUID", "CronJob", "MaxEventID", "MoveIssueProject"}, run: checkRecurringParentProjectMove},
 	{name: "recurring metadata attachment", methods: []string{"CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "IssueByUID", "DispatchRecurringCron", "CreateRecurrenceForIssue"}, runWithBackend: checkRecurringMetadataAttachment},
@@ -305,6 +307,15 @@ var storageScenarios = []scenario{
 	{name: "cron run stats", methods: []string{"CronRunStats"}, run: checkCronRunStats},
 	{name: "cron run stats skipped", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "CronRunStats"}, run: checkCronRunStatsSkipped},
 	{name: "cron backup tombstone round trip", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "ImportReplay", "CronJob", "CronWorkflow", "CronRun", "ListCronJobs", "ListCronWorkflows"}, runWithBackend: checkCronBackupTombstoneRoundTrip},
+	{name: "cron summary step controls", methods: []string{"ObserveCronRun", "CronRun", "ListCronRuns"}, run: checkCronSummaryStepControls},
+	{name: "cron run reasons", methods: []string{"ObserveCronRun", "ListCronRuns"}, run: checkCronRunReasons},
+	{name: "cron summary admission", methods: []string{"ObserveCronRun"}, run: checkCronSummaryAdmission},
+	{name: "cron summary probe candidates", methods: []string{"ObserveCronRun"}, runWithBackend: checkCronSummaryProbeCandidates},
+	{name: "cron summary escaped members", methods: []string{"ObserveCronRun"}, runWithBackend: checkCronSummaryEscapedMembers},
+	{name: "cron summary last evidence removal", methods: []string{"ObserveCronRun"}, runWithBackend: checkCronSummaryLastEvidenceRemoval},
+	{name: "cron summary features", methods: []string{"ObserveCronRun", "ReadFederation", "ImportReplay"}, runWithBackend: checkCronSummaryFeatures},
+	{name: "cron summary relay acceptance", methods: []string{"AcceptRelayDeliveries", "CronRun"}, run: checkCronSummaryRelayAcceptance},
+	{name: "cron summary relay skew", methods: []string{"ObserveCronRun", "PendingRelayDeliveries", "CreateRelayEnrollment"}, runWithBackend: checkCronSummaryRelaySkew},
 	{name: "cron project purge", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "RemoveProject", "PurgeProject", "CronJob", "CronWorkflow", "CronRun"}, run: checkCronProjectPurge},
 	{name: "run observation validation", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "CreateIssue", "ObserveCronRun", "CronRun"}, run: checkRunObservationValidation},
 	{name: "run reference restore", methods: []string{"ImportReplay"}, runWithBackend: checkRunReferenceRestore},

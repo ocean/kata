@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/timeparse"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -32,12 +33,13 @@ requests. External adapters schedule other jobs. Before each execution, they
 read kata cron capabilities, record a fresh running observation with kata cron
 run observe, and wait for admission before launching processes. They report
 results on the same run.
-Results are JSON.
+Results are JSON; kata cron guide prints Markdown unless --json is set.
 A job is configured work: its trigger, action, and execution settings.
 A workflow is reusable command or prompt steps with dependencies.
 A run is one execution and its reported status and results.
 For request bodies, see kata cron job create --help or kata cron workflow create --help.
-The full contract is in the Cron reference (docs/reference/cron.md).`,
+The full contract is in the Cron reference (docs/reference/cron.md).
+Agents: run kata cron guide before writing a job.`,
 		Example: `  kata cron capabilities --json
   kata cron job create --file job.json --json
   kata cron job list --json
@@ -72,7 +74,27 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 	capabilities := newCronOperationCmd("capabilities", "show")
 	capabilities.Use = "capabilities"
 	capabilities.Short = "show local protocol support and execution policy"
-	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd())
+	guide := &cobra.Command{
+		Use:   "guide",
+		Short: "print the cron authoring guide for this CLI version",
+		Long: `Print the cron authoring guide matched to this CLI version, without
+contacting a daemon. Default and --agent print Markdown; --json returns
+{"guide": "<markdown>"}. MCP clients read the same page through
+kata_skills {"name":"cron"}.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			body, err := mcpserver.CronGuide()
+			if err != nil {
+				return err
+			}
+			if currentOutputMode() == outputJSON {
+				return emitJSON(cmd.OutOrStdout(), map[string]string{"guide": body})
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), body)
+			return err
+		},
+	}
+	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide)
 	return command
 }
 
@@ -87,7 +109,7 @@ type cronCLIOptions struct {
 	includeDeleted                              bool
 	discardMissed                               bool
 	limit                                       int64
-	beforeUID, jobUID                           string
+	beforeUID, jobUID, reason                   string
 	status                                      []string
 	beforeEventUID                              string
 	diff                                        bool
@@ -168,6 +190,7 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		command.Flags().StringVar(&options.beforeUID, "before-uid", "", "run UID cursor from next_before_uid")
 		command.Flags().StringVar(&options.jobUID, "job-uid", "", "list only runs of this job")
 		command.Flags().StringSliceVar(&options.status, "status", nil, "list only runs with any of these statuses (running, succeeded, failed, cancelled, unknown, skipped); repeat or comma-separate")
+		command.Flags().StringVar(&options.reason, "reason", "", "list only runs with this reason code")
 	}
 	if resource == "job" && action == "next" {
 		command.Short = "preview future occurrences of a saved job without changing it"
@@ -195,7 +218,8 @@ func cronOperationHelp(resource, action string) (string, string) {
 	case "capabilities show":
 		return `Show whether the daemon supports shared cron and recurring child issues for
 this project (cron_v1 covers cron and recurring child issues; cron_run_skipped_v1
-means runs may be skipped), plus its local execution policy.
+means runs may be skipped; cron_run_summary_v2 covers structured run summaries),
+plus its local execution policy.
 Read before each execution, then record a fresh running observation and wait for
 admission before launching. Reads only; creates no cron state.`, "  kata cron capabilities --json"
 	case "run stats":
@@ -344,6 +368,9 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			}
 			*value = normalized
 		}
+	}
+	if o.reason != "" && !cron.ValidReason(o.reason) {
+		return cronCLIValidation("invalid reason code")
 	}
 	if o.limit < 1 || o.limit > 100 {
 		if o.action == "next" {
@@ -881,7 +908,12 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		if err != nil {
 			return nil, cronCLIValidation(err.Error())
 		}
-		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID, Status: statuses}})
+		if o.reason != "" {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunReasonAPIVersion, "cron run list --reason"); err != nil {
+				return nil, err
+			}
+		}
+		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Reason: optionalString(o.reason), Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID, Status: statuses}})
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}
@@ -924,6 +956,11 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 		}
 		if summary.HasSessions() {
 			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSessions, "cron run sessions"); err != nil {
+				return nil, err
+			}
+		}
+		if summary.UsesV2() {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSummaryV2, "structured cron run summaries"); err != nil {
 				return nil, err
 			}
 		}
@@ -1041,7 +1078,7 @@ func cronCapabilitiesCLIResponse(raw []byte, header string) ([]byte, error) {
 		return nil, err
 	}
 	body["event_features"] = encoded
-	body["cli_features"] = jsontext.Value(`["` + db.CronRunSessionsEventFeature + `"]`)
+	body["cli_features"] = jsontext.Value(`["` + db.CronRunSummaryV2Feature + `","` + db.CronRunSessionsEventFeature + `"]`)
 	return json.Marshal(body)
 }
 
