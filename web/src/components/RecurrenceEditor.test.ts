@@ -758,6 +758,30 @@ describe('RecurrenceEditor — edit diff', () => {
     expect(payload).not.toHaveProperty('rrule')
   })
 
+  test.each(['FREQ=MONTHLY;BYDAY=+1MO', 'FREQ=YEARLY;BYEASTER=0'])(
+    'a rule the server accepts (%s) saves other edits without rewriting it',
+    async (rrule) => {
+      const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
+      render(RecurrenceEditorDialog, {
+        props: {
+          open: true,
+          mode: { kind: 'edit' as const, recurrence: { ...sample, rrule }, etag: '"rev-1"' },
+          actor: 'user-a',
+          onClose: vi.fn(),
+          onCreate: vi.fn(),
+          onPatch,
+        },
+      })
+      await fireEvent.input(screen.getByLabelText(/Title/i), {
+        target: { value: 'Different title' },
+      })
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(onPatch).toHaveBeenCalledTimes(1)
+      const [, payload] = onPatch.mock.calls[0]!
+      expect(payload).not.toHaveProperty('rrule')
+    },
+  )
+
   test('toggling weekdays out of order produces canonical byDay (no spurious rrule patch)', async () => {
     // Edit-mode regression: a Recurrence with BYDAY=MO,WE,FR loaded, user
     // toggles WE off then on. The form's byDay should equal [MO,WE,FR]

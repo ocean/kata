@@ -393,8 +393,11 @@
     return Object.keys(diff).length > 0 ? diff : null
   }
 
+  // The form's values must read back as the same Common rule. The
+  // server accepts INTERVAL=0 and COUNT=0 (as 1 and unlimited), so
+  // "not invalid" alone would let the form save a 0 the user typed.
   function isCommonFormValid(): boolean {
-    return parseRRule(serializeRRule(currentCommonRule)).kind !== 'invalid'
+    return parseRRule(serializeRRule(currentCommonRule)).kind === 'common'
   }
 
   // structurallyEqualCommon compares two CommonRules for semantic

@@ -11,7 +11,7 @@ export const WEEKDAYS: readonly Weekday[] = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA',
 
 // Ordinal positions for the "nth weekday of the month" pattern: -1
 // means "last", 1..5 means "first..fifth". 0 is intentionally excluded
-// — the RFC rejects 0MO, and the formatter relies on this to render
+// — rrule-go reads 0MO as every Monday, and the formatter relies on this to render
 // "the 1st Monday" without a defensive fallback for ORDINAL[0].
 export type Ordinal = -1 | 1 | 2 | 3 | 4 | 5
 
@@ -31,34 +31,14 @@ export type ParseResult =
   | { kind: 'advanced'; raw: string; reason?: string }
   | { kind: 'invalid'; raw: string; error: string }
 
-// Keys that rrule-go recognizes. Anything outside this set causes
-// rrule.StrToROption to error, so we classify as Invalid.
-const KNOWN_KEYS = new Set([
-  'FREQ',
-  'INTERVAL',
-  'COUNT',
-  'UNTIL',
-  'BYDAY',
-  'BYMONTHDAY',
-  'BYMONTH',
-  'BYYEARDAY',
-  'BYWEEKNO',
-  'BYHOUR',
-  'BYMINUTE',
-  'BYSECOND',
-  'BYSETPOS',
-  'WKST',
-])
-
 const COMMON_FREQS = new Set(['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'])
 const SUBDAILY_FREQS = new Set(['HOURLY', 'MINUTELY', 'SECONDLY'])
 const ALL_FREQS = new Set([...COMMON_FREQS, ...SUBDAILY_FREQS])
 
-// Keys that rrule-go accepts but the Common form cannot represent.
-// Per spec §2.4, any rule that includes one of these is Advanced even
-// if FREQ is in COMMON_FREQS — but only if the value is well-formed.
-// Malformed values (e.g. BYHOUR=abc, WKST=XX) are Invalid because
-// rrule-go would reject the rule outright.
+// Keys that rrule-go accepts but the Common form cannot represent. Any
+// rule that includes one of these is Advanced even if FREQ is in
+// COMMON_FREQS. BYEASTER is an rrule-go extension, and DTSTART inside
+// the rule is parsed but replaced by the recurrence's own start date.
 const ADVANCED_ONLY_KEYS = [
   'BYHOUR',
   'BYMINUTE',
@@ -66,89 +46,51 @@ const ADVANCED_ONLY_KEYS = [
   'BYSETPOS',
   'BYWEEKNO',
   'BYYEARDAY',
+  'BYEASTER',
   'WKST',
+  'DTSTART',
 ] as const
 
-type AdvancedOnlyKey = (typeof ADVANCED_ONLY_KEYS)[number]
-
 export function parseRRule(input: string): ParseResult {
-  const partsOrErr = splitSegments(input)
-  if (!partsOrErr.ok) return partsOrErr.error
-  const parts = partsOrErr.parts
+  const server = parseLikeServer(input)
+  if (!server.ok) return invalid(input, server.error)
+  if (server.reshaped !== null) return { kind: 'advanced', raw: input, reason: server.reshaped }
+  const parts = server.parts
 
-  const freqStr = parts.get('FREQ')
-  if (freqStr === undefined || freqStr === '') {
-    return invalid(input, 'missing FREQ')
-  }
-  if (!ALL_FREQS.has(freqStr)) {
-    return invalid(input, `unknown FREQ value ${freqStr}`)
-  }
-
-  const intervalRaw = parts.get('INTERVAL')
-  let interval = 1
-  if (intervalRaw !== undefined) {
-    const parsed = parseIntStrict(intervalRaw)
-    if (parsed === null || parsed < 1) {
-      return invalid(input, 'INTERVAL must be a positive integer')
-    }
-    interval = parsed
-  }
-
-  const countRaw = parts.get('COUNT')
-  if (countRaw !== undefined) {
-    const n = parseIntStrict(countRaw)
-    if (n === null || n < 1) return invalid(input, 'COUNT must be a positive integer')
-  }
-
-  const untilRaw = parts.get('UNTIL')
-  if (untilRaw !== undefined && !isWellFormedUntil(untilRaw)) {
-    return invalid(input, `malformed UNTIL ${untilRaw}`)
-  }
-
-  const byDayRaw = parts.get('BYDAY')
-  if (byDayRaw !== undefined && !isWellFormedByDay(byDayRaw)) {
-    return invalid(input, `malformed BYDAY ${byDayRaw}`)
-  }
-
-  const byMonthDayRaw = parts.get('BYMONTHDAY')
-  if (byMonthDayRaw !== undefined && !isWellFormedByMonthDay(byMonthDayRaw)) {
-    return invalid(input, `malformed BYMONTHDAY ${byMonthDayRaw}`)
-  }
-
-  const byMonthRaw = parts.get('BYMONTH')
-  if (byMonthRaw !== undefined && !isWellFormedByMonth(byMonthRaw)) {
-    return invalid(input, `malformed BYMONTH ${byMonthRaw}`)
-  }
-
-  // Validate every advanced-only key present, regardless of FREQ. A
-  // single malformed value (e.g. BYMINUTE=99) invalidates the rule
-  // even when an earlier key was well-formed, and the check must run
-  // for sub-daily FREQs too so e.g. FREQ=HOURLY;BYHOUR=abc doesn't
-  // silently reach the server.
-  let firstAdvancedOnly: AdvancedOnlyKey | null = null
-  for (const key of ADVANCED_ONLY_KEYS) {
-    const value = parts.get(key)
-    if (value === undefined) continue
-    if (!isWellFormedAdvancedOnly(key, value)) {
-      return invalid(input, `malformed ${key}`)
-    }
-    if (firstAdvancedOnly === null) firstAdvancedOnly = key
-  }
-
+  // parseLikeServer guarantees FREQ is present and known.
+  const freqStr = parts.get('FREQ')!
   if (!COMMON_FREQS.has(freqStr)) {
     return { kind: 'advanced', raw: input }
   }
 
-  if (firstAdvancedOnly !== null) {
-    return { kind: 'advanced', raw: input, reason: `contains ${firstAdvancedOnly}` }
+  for (const key of ADVANCED_ONLY_KEYS) {
+    if (parts.has(key)) return { kind: 'advanced', raw: input, reason: `contains ${key}` }
   }
+
+  // The server reads INTERVAL and COUNT as 64-bit integers and treats
+  // INTERVAL=0 as 1 and COUNT<=0 as unlimited. The form holds a
+  // positive JavaScript number, so only values it represents exactly
+  // become Common; the rest keep their raw text.
+  const interval = formNumber(parts.get('INTERVAL') ?? '1')
+  if (interval === null) {
+    return { kind: 'advanced', raw: input, reason: 'INTERVAL outside Common-mode range' }
+  }
+  const countRaw = parts.get('COUNT')
+  const count = countRaw === undefined ? undefined : formNumber(countRaw)
+  if (count === null) {
+    return { kind: 'advanced', raw: input, reason: 'COUNT outside Common-mode range' }
+  }
+  const untilRaw = parts.get('UNTIL')
+  const byDayRaw = parts.get('BYDAY')
+  const byMonthDayRaw = parts.get('BYMONTHDAY')
+  const byMonthRaw = parts.get('BYMONTH')
 
   const common: CommonRule = {
     freq: freqStr as CommonRule['freq'],
     interval,
   }
 
-  const endResult = applyEndCondition(common, countRaw, untilRaw, input)
+  const endResult = applyEndCondition(common, count, untilRaw, input)
   if (endResult !== null) return endResult
 
   // Any combination of BYMONTHDAY and BYDAY is too rich for the form.
@@ -318,15 +260,15 @@ function applyNthWeekday(
 // Common form (both present, or UNTIL with time-of-day); otherwise null.
 function applyEndCondition(
   common: CommonRule,
-  countRaw: string | undefined,
+  count: number | undefined,
   untilRaw: string | undefined,
   raw: string,
 ): ParseResult | null {
-  if (countRaw !== undefined && untilRaw !== undefined) {
+  if (count !== undefined && untilRaw !== undefined) {
     return { kind: 'advanced', raw, reason: 'RRULE has both COUNT and UNTIL' }
   }
-  if (countRaw !== undefined) {
-    common.end = { kind: 'count', count: parseInt(countRaw, 10) }
+  if (count !== undefined) {
+    common.end = { kind: 'count', count }
     return null
   }
   if (untilRaw !== undefined) {
@@ -343,134 +285,221 @@ function applyEndCondition(
   return null
 }
 
-type SplitResult = { ok: true; parts: Map<string, string> } | { ok: false; error: ParseResult }
+// --- Server parity ---------------------------------------------------
+//
+// parseLikeServer mirrors how the daemon validates a rule: rrule-go
+// v1.8.2's StrToROption followed by the bounds check in NewRRule. The
+// shared fixture internal/recurrence/testdata/rrule_acceptance.json is
+// run through both this function (rrule.test.ts) and the daemon
+// (internal/recurrence/acceptance_test.go) to keep the two in step.
 
-function splitSegments(input: string): SplitResult {
+type ServerParse =
+  | {
+      ok: true
+      // The last value of each property, as rrule-go keeps it.
+      parts: Map<string, string>
+      // Why the text is not the plain `KEY=VALUE;...` shape the form
+      // writes (so it must stay raw), or null when it is.
+      reshaped: string | null
+    }
+  | { ok: false; error: string }
+
+const INT64_MIN = -(2n ** 63n)
+const INT64_MAX = 2n ** 63n - 1n
+
+// [min, max, alsoNegative] per rrule-go's validateBounds.
+const INT_LIST_BOUNDS: Record<string, readonly [number, number, boolean] | null> = {
+  BYSECOND: [0, 59, false],
+  BYMINUTE: [0, 59, false],
+  BYHOUR: [0, 23, false],
+  BYMONTHDAY: [1, 31, true],
+  BYYEARDAY: [1, 366, true],
+  BYWEEKNO: [1, 53, true],
+  BYMONTH: [1, 12, false],
+  BYSETPOS: [1, 366, true],
+  BYEASTER: null,
+}
+
+function parseLikeServer(input: string): ServerParse {
+  const trimmed = goTrimSpace(input)
+  const lines = trimmed.split('\n')
+  if (lines.length > 2) return { ok: false, error: 'more than one RRULE line' }
+  let reshaped: string | null = trimmed === input ? null : 'surrounding whitespace'
+  if (lines.length === 2) {
+    const dtstartError = checkDtstartLine(lines[0]!)
+    if (dtstartError !== null) return { ok: false, error: dtstartError }
+    reshaped = 'includes a DTSTART line'
+  }
+  let rule = lines[lines.length - 1]!
+  if (rule.startsWith('RRULE:')) {
+    rule = rule.slice('RRULE:'.length)
+    reshaped ??= 'RRULE: prefix'
+  }
+
   const parts = new Map<string, string>()
-  for (const segment of input.split(';')) {
-    if (segment === '') return { ok: false, error: invalid(input, 'empty segment') }
-    const eq = segment.indexOf('=')
-    if (eq < 0) return { ok: false, error: invalid(input, `malformed segment "${segment}"`) }
-    const key = segment.slice(0, eq)
-    const value = segment.slice(eq + 1)
-    if (parts.has(key)) return { ok: false, error: invalid(input, `duplicate key ${key}`) }
-    if (!KNOWN_KEYS.has(key)) return { ok: false, error: invalid(input, `unknown property ${key}`) }
+  for (const segment of rule.split(';')) {
+    const keyValue = segment.split('=')
+    if (keyValue.length !== 2) return { ok: false, error: `malformed segment "${segment}"` }
+    const [key, value] = keyValue as [string, string]
+    if (value === '') return { ok: false, error: `${key} has no value` }
+    const error = checkValueFormat(key, value)
+    if (error !== null) return { ok: false, error }
+    if (parts.has(key)) reshaped ??= `repeats ${key}`
     parts.set(key, value)
   }
-  return { ok: true, parts }
+  if (!parts.has('FREQ')) return { ok: false, error: 'missing FREQ' }
+
+  // rrule-go checks bounds only on the values it kept: the last of
+  // each repeated property.
+  for (const [key, value] of parts) {
+    const error = checkValueBounds(key, value)
+    if (error !== null) return { ok: false, error }
+  }
+  return { ok: true, parts, reshaped }
+}
+
+function checkValueFormat(key: string, value: string): string | null {
+  switch (key) {
+    case 'FREQ':
+      return ALL_FREQS.has(value) ? null : `unknown FREQ value ${value}`
+    case 'INTERVAL':
+    case 'COUNT':
+      return goAtoi(value) === null ? `${key} must be an integer` : null
+    case 'UNTIL':
+    case 'DTSTART':
+      return isGoRRuleTime(value) ? null : `malformed ${key} ${value}`
+    case 'WKST':
+      return goWeekday(value) === null ? `malformed WKST ${value}` : null
+    case 'BYDAY':
+      return value.split(',').every((t) => goWeekday(t) !== null)
+        ? null
+        : `malformed BYDAY ${value}`
+  }
+  if (Object.hasOwn(INT_LIST_BOUNDS, key)) {
+    return value.split(',').every((t) => goAtoi(t) !== null) ? null : `malformed ${key} ${value}`
+  }
+  return `unknown property ${key}`
+}
+
+function checkValueBounds(key: string, value: string): string | null {
+  if (key === 'INTERVAL') {
+    return goAtoi(value)! < 0n ? 'INTERVAL must not be negative' : null
+  }
+  if (key === 'BYDAY') {
+    for (const token of value.split(',')) {
+      const n = goWeekday(token)!.n
+      if (n > 53n || n < -53n) return `BYDAY ordinal ${token} outside -53..53`
+    }
+    return null
+  }
+  const bounds = Object.hasOwn(INT_LIST_BOUNDS, key) ? INT_LIST_BOUNDS[key] : null
+  if (!bounds) return null
+  const [min, max, alsoNegative] = bounds
+  for (const token of value.split(',')) {
+    const n = goAtoi(token)!
+    const inRange = n >= BigInt(min) && n <= BigInt(max)
+    const inNegativeRange = alsoNegative && n <= BigInt(-min) && n >= BigInt(-max)
+    if (!inRange && !inNegativeRange) return `${key} ${token} out of range`
+  }
+  return null
+}
+
+// goAtoi mirrors Go's strconv.Atoi on a 64-bit int: an optional sign
+// and ASCII digits, within int64 range.
+function goAtoi(s: string): bigint | null {
+  if (!/^[+-]?[0-9]+$/.test(s)) return null
+  const n = BigInt(s)
+  return n < INT64_MIN || n > INT64_MAX ? null : n
+}
+
+// goWeekday mirrors rrule-go's strToWeekday: a two-letter weekday code,
+// optionally preceded by any integer strconv.Atoi accepts.
+function goWeekday(s: string): { n: bigint; weekday: Weekday } | null {
+  if (s.length < 2) return null
+  const weekday = s.slice(-2)
+  if (!(WEEKDAYS as readonly string[]).includes(weekday)) return null
+  if (s.length === 2) return { n: 0n, weekday: weekday as Weekday }
+  const n = goAtoi(s.slice(0, -2))
+  return n === null ? null : { n, weekday: weekday as Weekday }
+}
+
+// formNumber returns the value as a number when the Common form can
+// hold it exactly: a positive safe integer. Called only on values
+// goAtoi accepted.
+function formNumber(s: string): number | null {
+  const n = goAtoi(s)!
+  return n >= 1n && n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : null
+}
+
+// goTrimSpace mirrors strings.TrimSpace (Unicode White_Space).
+function goTrimSpace(s: string): string {
+  return s.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
+}
+
+// isGoRRuleTime mirrors rrule-go's strToTimeInLoc: YYYYMMDD,
+// YYYYMMDDTHHMMSS, or (any other length) YYYYMMDDTHHMMSS[.fraction]Z,
+// with real calendar dates and clock times.
+function isGoRRuleTime(s: string): boolean {
+  const pattern =
+    s.length === 8
+      ? /^(\d{4})(\d{2})(\d{2})$/
+      : s.length === 15
+        ? /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/
+        : /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(?:[.,]\d+)?Z$/
+  const m = pattern.exec(s)
+  if (!m) return false
+  const [year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] = m.slice(1).map(Number)
+  return isRealDate(year, month, day) && hour <= 23 && minute <= 59 && second <= 59
+}
+
+function isRealDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!
+  return day <= daysInMonth
+}
+
+// checkDtstartLine mirrors the DTSTART line rrule-go accepts before the
+// RRULE line: DTSTART[;TZID=zone]:time.
+function checkDtstartLine(line: string): string | null {
+  const upper = goTrimSpace(line).toUpperCase()
+  const nameLength = upper.search(/[;:]/)
+  if (nameLength <= 0 || upper.slice(0, nameLength) !== 'DTSTART') {
+    return 'first line must be DTSTART'
+  }
+  const fields = line.slice(nameLength + 1).split(':')
+  if (fields.length > 2) return 'malformed DTSTART line'
+  if (fields.length === 2) {
+    const tzid = fields[0]!
+    if (!tzid.startsWith('TZID=') || !isKnownTimeZone(tzid.slice('TZID='.length))) {
+      return `unknown DTSTART ${tzid}`
+    }
+  }
+  return isGoRRuleTime(fields[fields.length - 1]!) ? null : 'malformed DTSTART time'
+}
+
+// isKnownTimeZone approximates Go's time.LoadLocation with the
+// browser's time-zone database.
+function isKnownTimeZone(name: string): boolean {
+  if (name === '') return false
+  if (name === 'UTC' || name === 'Local') return true
+  if (name.includes('..') || name.startsWith('/') || name.startsWith('\\')) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: name })
+    return true
+  } catch {
+    return false
+  }
 }
 
 function invalid(input: string, error: string): ParseResult {
   return { kind: 'invalid', raw: input, error }
 }
 
+// parseIntStrict reads one already-validated BYMONTHDAY or BYMONTH value.
 function parseIntStrict(s: string): number | null {
-  if (!/^-?\d+$/.test(s)) return null
+  if (!/^[+-]?\d+$/.test(s)) return null
   return parseInt(s, 10)
-}
-
-// Accepts YYYYMMDD or YYYYMMDDTHHMMSS[Z]. Rrule-go is strict about this
-// shape; dashed dates are rejected. The calendar values must also be
-// real dates/times, so impossible months, days, and clock values do not
-// reach the daemon as supposedly accepted rules.
-function isWellFormedUntil(s: string): boolean {
-  const dateOnly = /^(\d{4})(\d{2})(\d{2})$/.exec(s)
-  if (dateOnly) {
-    return isRealDate(Number(dateOnly[1]), Number(dateOnly[2]), Number(dateOnly[3]))
-  }
-  const dateTime = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/.exec(s)
-  if (dateTime) {
-    const hour = Number(dateTime[4])
-    const minute = Number(dateTime[5])
-    const second = Number(dateTime[6])
-    return (
-      isRealDate(Number(dateTime[1]), Number(dateTime[2]), Number(dateTime[3])) &&
-      hour >= 0 &&
-      hour <= 23 &&
-      minute >= 0 &&
-      minute <= 59 &&
-      second >= 0 &&
-      second <= 59
-    )
-  }
-  return false
-}
-
-function isRealDate(year: number, month: number, day: number): boolean {
-  if (month < 1 || month > 12 || day < 1 || day > 31) return false
-  const date = new Date(Date.UTC(year, month - 1, day))
-  return (
-    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-  )
-}
-
-// isWellFormedAdvancedOnly validates the value of an ADVANCED_ONLY key
-// against RFC 5545's ranges. A well-formed value classifies the rule as
-// Advanced; a malformed value (which rrule-go would reject) classifies
-// it as Invalid. Empty values are always malformed.
-function isWellFormedAdvancedOnly(key: AdvancedOnlyKey, value: string): boolean {
-  if (value === '') return false
-  switch (key) {
-    case 'BYHOUR':
-      return isIntListInRange(value, 0, 23, { nonZero: false })
-    case 'BYMINUTE':
-      return isIntListInRange(value, 0, 59, { nonZero: false })
-    case 'BYSECOND':
-      // BYSECOND allows 60 for leap seconds per RFC 5545 §3.3.10.
-      return isIntListInRange(value, 0, 60, { nonZero: false })
-    case 'BYSETPOS':
-      return isIntListInRange(value, -366, 366, { nonZero: true })
-    case 'BYWEEKNO':
-      return isIntListInRange(value, -53, 53, { nonZero: true })
-    case 'BYYEARDAY':
-      return isIntListInRange(value, -366, 366, { nonZero: true })
-    case 'WKST':
-      return (WEEKDAYS as readonly string[]).includes(value)
-  }
-}
-
-// isIntListInRange parses a comma-separated list of integers and
-// validates each falls within [min, max]. When `nonZero` is true, 0
-// is rejected (e.g. BYSETPOS=0 is invalid). Rejects empty tokens.
-function isIntListInRange(
-  s: string,
-  min: number,
-  max: number,
-  { nonZero }: { nonZero: boolean },
-): boolean {
-  const tokens = s.split(',')
-  for (const t of tokens) {
-    if (t === '') return false
-    const n = parseIntStrict(t)
-    if (n === null) return false
-    if (n < min || n > max) return false
-    if (nonZero && n === 0) return false
-  }
-  return true
-}
-
-function isWellFormedByMonthDay(s: string): boolean {
-  return isIntListInRange(s, -31, 31, { nonZero: true })
-}
-
-function isWellFormedByMonth(s: string): boolean {
-  return isIntListInRange(s, 1, 12, { nonZero: false })
-}
-
-// Accepts comma-separated weekday tokens, optionally prefixed with a
-// signed non-zero integer (e.g. "MO", "1MO", "-1FR"). Rejects unknown
-// weekday codes and ordinal 0 so the parser flags them as Invalid —
-// rrule-go rejects "0MO" per RFC 5545.
-function isWellFormedByDay(s: string): boolean {
-  const tokens = s.split(',')
-  if (tokens.length === 0) return false
-  for (const t of tokens) {
-    const m = /^(-?\d+)?([A-Z]{2})$/.exec(t)
-    if (!m) return false
-    if (m[1] !== undefined && parseInt(m[1], 10) === 0) return false
-    if (!(WEEKDAYS as readonly string[]).includes(m[2]!)) return false
-  }
-  return true
 }
 
 // parseByDayPlain returns the list when BYDAY contains only un-prefixed
@@ -491,7 +520,7 @@ function parseByDayPlain(s: string): Weekday[] | null {
 // (no prefix, multiple tokens, etc).
 function parseByDayOrdinal(s: string): { ordinal: Ordinal; weekday: Weekday } | null {
   if (s.includes(',')) return null
-  const m = /^(-?\d+)([A-Z]{2})$/.exec(s)
+  const m = /^([+-]?\d+)([A-Z]{2})$/.exec(s)
   if (!m) return null
   const ordinal = parseInt(m[1]!, 10)
   if (ordinal === 0 || ordinal < -1 || ordinal > 5) {

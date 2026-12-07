@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-06
+last_edited: 2026-12-07
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- The Web UI now shows and saves every repeat rule the daemon accepts instead of
+  listing some as "Invalid recurrence" and refusing to save them. Rules with an
+  explicit `+` sign (`BYDAY=+1MO`, `INTERVAL=+2`), `BYEASTER`, `INTERVAL=0`,
+  `COUNT=0`, or an `RRULE:` prefix open in the editor, and rules the form cannot
+  hold exactly, such as very large numbers, stay as written in **Advanced**.
+  Rules the daemon rejects, such as `BYDAY=60MO` or `BYSECOND=60`, now show as
+  invalid before saving.
 - See live cost for a recorded cron run with `kata cron run usage` when the serving daemon is configured for AgentsView v0.47.0 or v0.48.0. Doctor checks the configured source.
 
 - Follow exact-recipient attention requests with `kata inbox --watch` (polling every 5s by default, configurable down to 1s with `--interval`). Watch emits the initial backlog and changed requests as NDJSON with `--json` (including stable `issue_uid` and `project_uid`), coalesces unchanged requests and repeated warnings, surfaces oversized rows with `oversized: true` / `oversized=true`, and requires daemon API 0.43.0 or newer. See [watch an exact inbox](reference/cli.md#watch-an-exact-inbox).
