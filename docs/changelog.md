@@ -54,8 +54,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Creating or changing a recurrence with a numbered `BYDAY` outside `-5` to `5`
   in a `FREQ=MONTHLY` rule, or a `FREQ=YEARLY` rule with `BYMONTH` (such as
   `FREQ=MONTHLY;BYDAY=-6MO`), now fails with a `validation` error instead of
-  dropping the connection. `BYEASTER` is refused the same way. Rule expansion
-  also turns any other rrule-go panic into an error. See
+  dropping the connection, as does a `BYEASTER` offset outside `-80` to `257`.
+  Rule expansion also turns any other rrule-go panic into an error. See
   [Repeat an issue](reference/cli.md#repeat-an-issue).
 
 ## 0.25.0

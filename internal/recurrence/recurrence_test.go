@@ -90,6 +90,8 @@ func TestWalk_RejectsRulesThatCrashExpansion(t *testing.T) {
 		"FREQ=YEARLY;BYMONTH=12;BYDAY=8MO",
 		"FREQ=YEARLY;BYMONTH=1;BYDAY=-6MO",
 		"FREQ=DAILY;BYEASTER=-100",
+		"FREQ=YEARLY;BYEASTER=-81",
+		"FREQ=YEARLY;BYEASTER=0,258",
 	}
 	for _, rule := range rules {
 		t.Run(rule, func(t *testing.T) {
@@ -132,6 +134,35 @@ func TestWalk_AcceptsInRangeOrdinals(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.rule, func(t *testing.T) {
 			next, err := Walk(c.rule, "2026-05-01", "UTC", "2026-04-30")
+			require.NoError(t, err)
+			require.NotNil(t, next)
+			assert.Equal(t, c.want, *next)
+		})
+	}
+}
+
+// Easter falls between 0-based year days 80 and 115, and rrule-go's Easter
+// mask is yearlen+7 long, so offsets from -80 to 257 stay inside it in every
+// year. Those rules keep working, Easter itself included.
+func TestWalk_AcceptsEasterOffsetsInsideEveryYear(t *testing.T) {
+	next, err := Walk("FREQ=YEARLY;BYEASTER=0", "2026-05-01", "UTC", "2026-04-30")
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, "2027-03-28", *next)
+
+	// The extremes meet the earliest Easter (22 March 2285) and the latest
+	// (25 April 2038), where the mask has the least room. In 2038 Easter+257
+	// falls after 31 December, so that year has no date and the next is
+	// Easter 2039 (10 April) + 257 days.
+	cases := []struct {
+		rule, dtstart, want string
+	}{
+		{"FREQ=YEARLY;BYEASTER=-80", "2285-01-01", "2285-01-01"},
+		{"FREQ=YEARLY;BYEASTER=257", "2038-01-01", "2039-12-23"},
+	}
+	for _, c := range cases {
+		t.Run(c.rule, func(t *testing.T) {
+			next, err := Walk(c.rule, c.dtstart, "UTC", "2000-01-01")
 			require.NoError(t, err)
 			require.NotNil(t, next)
 			assert.Equal(t, c.want, *next)

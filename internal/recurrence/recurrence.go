@@ -17,6 +17,15 @@ const dateFmt = "2006-01-02"
 // inside one month: no month has a sixth Monday.
 const maxMonthOrdinal = 5
 
+// BYEASTER offsets index rrule-go's Easter mask, which is yearlen+7 long, at
+// Easter's 0-based year day plus the offset. Easter falls between year day
+// 80 (22 March) and 115 (25 April in a leap year), so only offsets from -80
+// to 257 stay inside the mask in every year.
+const (
+	minEasterOffset = -80
+	maxEasterOffset = 257
+)
+
 // Walk returns the next occurrence date strictly after `after`.
 // Returns (nil, nil) when the series is exhausted (UNTIL/COUNT reached).
 // Returns (nil, err) when the rule cannot be parsed or expanded.
@@ -84,10 +93,13 @@ func walk(rule string, dt time.Time, loc *time.Location, afterDate time.Time) (*
 // expand. A month-scoped BYDAY ordinal (FREQ=MONTHLY, or FREQ=YEARLY with
 // BYMONTH) of -6 or below, or 8 and above, indexes past rrule-go's weekday
 // mask and panics; 6 and 7 never match a date. BYEASTER is a non-RFC
-// extension whose mask index panics for offsets that leave the year.
+// extension whose mask index panics for offsets outside -80 to 257.
 func checkExpandable(rule string, opt *rrule.ROption) error {
-	if len(opt.Byeaster) > 0 {
-		return fmt.Errorf("parse rrule %q: BYEASTER is not supported", rule)
+	for _, offset := range opt.Byeaster {
+		if offset < minEasterOffset || offset > maxEasterOffset {
+			return fmt.Errorf("parse rrule %q: BYEASTER offset %d is out of range; allowed %d to %d",
+				rule, offset, minEasterOffset, maxEasterOffset)
+		}
 	}
 	monthScoped := opt.Freq == rrule.MONTHLY || opt.Freq == rrule.YEARLY && len(opt.Bymonth) > 0
 	if !monthScoped {

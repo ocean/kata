@@ -1416,9 +1416,10 @@ recurrence's current rule.
 
 Kata sends the rule as written; the daemon is the only validator, and the CLI
 prints its error. A numbered `BYDAY` such as `-1FR` must be between `-5` and
-`5` in a `FREQ=MONTHLY` rule or a `FREQ=YEARLY` rule with `BYMONTH`, and
-`BYEASTER` is not accepted. Kata picks the timezone from `--timezone` first. If you omit
-it, Kata falls back to the recurrence's own zone when changing an existing
+`5` in a `FREQ=MONTHLY` rule or a `FREQ=YEARLY` rule with `BYMONTH`, and a
+`BYEASTER` offset must be between `-80` and `257`. Kata picks the timezone
+from `--timezone` first. If you omit it, Kata falls back to the recurrence's
+own zone when changing an existing
 recurrence, then the issue's `timezone` metadata, then the daemon's default
 timezone, then your own IANA zone (`TZ`, then the zone named by the
 `/etc/localtime` link; a `TZ` that is set but empty means UTC), and then UTC.
