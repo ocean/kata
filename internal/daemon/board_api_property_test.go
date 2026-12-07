@@ -1,23 +1,15 @@
 package daemon_test
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
-	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/testenv"
 	"hegel.dev/go/hegel"
 )
@@ -47,26 +39,7 @@ func TestBoardWriteRoutesKeepRevisionContractAcrossPostgresDaemonsProperty(t *te
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	ctx := t.Context()
-	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
-	t.Cleanup(cleanup)
-	var urls []string
-	var projectID int64
-	for i := range 2 {
-		store, err := pgstore.Open(ctx, dsn)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = store.Close() })
-		if i == 0 {
-			project, err := store.CreateProject(ctx, "spoke-project")
-			require.NoError(t, err)
-			projectID = project.ID
-		}
-		d := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
-		t.Cleanup(func() { _ = d.Close() })
-		server := httptest.NewServer(d.Handler())
-		t.Cleanup(server.Close)
-		urls = append(urls, server.URL)
-	}
+	projectID, urls, _ := newPostgresDaemons(t, 2)
 	runBoardIssueMachine(t, http.DefaultClient, projectID, urls...)
 }
 
@@ -75,16 +48,14 @@ func runBoardIssueMachine(t *testing.T, client *http.Client, projectID int64, ur
 	cases := 0
 	hegel.Test(t, func(ht *hegel.T) {
 		cases++
-		machine := &boardIssueMachine{client: client, urls: urls, projectID: projectID}
+		machine := &boardIssueMachine{propertyAPI: propertyAPI{client: client, urls: urls}, projectID: projectID}
 		machine.ref = machine.createIssue(fmt.Sprintf("Property issue %d", cases))
 		hegel.RunStateful(ht, machine, hegel.WithStatefulStepCount(25))
 	}, hegel.WithTestCases(25), hegel.WithDatabase(t.TempDir()))
 }
 
 type boardIssueMachine struct {
-	client    *http.Client
-	urls      []string
-	current   int // index into urls of the daemon the next request goes to
+	propertyAPI
 	projectID int64
 	ref       string
 	log       []string
@@ -333,14 +304,7 @@ func (m *boardIssueMachine) fail(tc hegel.TestCase, format string, args ...any) 
 	for _, line := range m.log {
 		tc.Note(line)
 	}
-	panic(fmt.Sprintf(format, args...))
-}
-
-// route sends the next request to a daemon drawn at random.
-func (m *boardIssueMachine) route(tc hegel.TestCase) {
-	if len(m.urls) > 1 {
-		m.current = hegel.Draw(tc, hegel.Integers(0, len(m.urls)-1))
-	}
+	panic(failureWithSteps(m.log, format, args...))
 }
 
 func (m *boardIssueMachine) read(tc hegel.TestCase) issueView {
@@ -385,41 +349,6 @@ func (m *boardIssueMachine) createIssue(title string) string {
 
 func (m *boardIssueMachine) do(method, suffix string, body any, ifMatch string) (int, []byte) {
 	return m.doAt(m.urls[m.current], method, issuePathRef(m.projectID, m.ref, suffix), body, ifMatch)
-}
-
-func (m *boardIssueMachine) doPath(method, path string, body any, ifMatch string) (int, []byte) {
-	return m.doAt(m.urls[m.current], method, path, body, ifMatch)
-}
-
-func (m *boardIssueMachine) doAt(baseURL, method, path string, body any, ifMatch string) (int, []byte) {
-	var reader io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			panic(err)
-		}
-		reader = bytes.NewReader(encoded)
-	}
-	req, err := http.NewRequest(method, baseURL+path, reader) //nolint:noctx // a property step has no caller context
-	if err != nil {
-		panic(err)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if ifMatch != "" {
-		req.Header.Set("If-Match", ifMatch)
-	}
-	resp, err := m.client.Do(req) //nolint:gosec // test request to loopback URL
-	if err != nil {
-		panic(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	out, err := io.ReadAll(resp.Body)
-	if err != nil {
-		panic(err)
-	}
-	return resp.StatusCode, out
 }
 
 func returnedRevision(body []byte) (int64, bool) {
