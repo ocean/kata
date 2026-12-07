@@ -62,7 +62,12 @@ async function closeThroughAPI(
           message: 'Finished the seeded task; the generated checks pass.',
           evidence: [{ type: 'test', command: 'make test' }],
         }
-      : { actor: 'agent-a', reason, message: 'No longer planned, so it is closed as won’t do.' }
+      : {
+          actor: 'agent-a',
+          reason,
+          message:
+            'No longer planned: the team dropped this from the roadmap, so it is closed as won’t do.',
+        }
   const response = await kata.request(
     page,
     credentials,
@@ -119,10 +124,7 @@ test('dragging a card onto Closed asks for evidence, then labels it Done', async
     .toBe('done')
 })
 
-test('cancelling the completion form leaves the card open where it was', async ({
-  page,
-  kata,
-}) => {
+test('cancelling the completion form leaves the card open where it was', async ({ page, kata }) => {
   const credentials = await kata.launch(page)
   const issue = await kata.seedIssue(page, credentials, { title: 'Draft the release notes' })
   await openBoard(page, kata)
@@ -240,7 +242,7 @@ test('Closed shows the newest 30 closed cards and loads the rest on Show more', 
   // Newest first: the last three closed are shown, the first three are not yet.
   await expect(card(page, 'Closed', 'Closed task 33')).toBeVisible()
   await expect(card(page, 'Closed', 'Closed task 01')).toHaveCount(0)
-  await closed.getByRole('button', { name: /^Show more/ }).click()
+  await closed.getByRole('button', { name: /^Show (\d+ )?more/ }).click()
   await expect(card(page, 'Closed', 'Closed task 01')).toBeVisible()
   for (const title of titles) await expect(card(page, 'Closed', title)).toHaveCount(1)
 })
