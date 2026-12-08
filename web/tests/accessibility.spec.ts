@@ -203,7 +203,14 @@ test('the daemon switcher menu holds only content a menu allows', async ({ page,
 
   // Its Off chips fail contrast in Kit UI itself, so check the menu's structure here.
   const results = await new AxeBuilder({ page })
-    .withRules(['aria-required-children', 'aria-required-parent', 'list', 'definition-list'])
+    .withRules([
+      'aria-allowed-role',
+      'aria-required-children',
+      'aria-required-parent',
+      'definition-list',
+      'dlitem',
+      'list',
+    ])
     .analyze()
   expect(results.violations).toEqual([])
 })

@@ -83,14 +83,14 @@
   </MenuTrigger>
   <MenuContent ariaLabel={menuLabel} class="daemon-menu">
     {#if account}
-      <!-- A menu may hold only items, so the account details carry no list
-           roles; the menu's label names the account instead. -->
-      <dl class="account" role="none">
-        <dt role="none">Account</dt>
-        <dd role="none">{account}</dd>
-        {#if credential}<dt role="none">Credential</dt>
-          <dd role="none">{credential}</dd>{/if}
-      </dl>
+      <!-- A menu may hold only items, so the account details are plain text
+           rather than a list; the menu's label names the account. -->
+      <div class="account">
+        <span>Account</span>
+        <span class="account-value">{account}</span>
+        {#if credential}<span>Credential</span>
+          <span class="account-value">{credential}</span>{/if}
+      </div>
     {/if}
     <MenuRadioGroup
       value={activeId ?? ''}
@@ -204,7 +204,7 @@
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
   }
-  .account dd {
+  .account-value {
     margin: 0;
     min-width: 0;
     overflow: hidden;
