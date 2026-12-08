@@ -37,6 +37,9 @@
   let displayId = $derived(
     activeId ?? daemons.find((daemon) => daemon.default)?.id ?? daemons[0]?.id,
   )
+  let menuLabel = $derived(
+    account ? `Configured Kata daemons, signed in as ${account}` : 'Configured Kata daemons',
+  )
   function status(daemon: WebDaemonInfo): string {
     if (daemon.id === displayId && activeStatusLabel) return activeStatusLabel
     if (daemon.health === 'auth_required') return 'needs auth'
@@ -78,13 +81,15 @@
       </button>
     {/snippet}
   </MenuTrigger>
-  <MenuContent ariaLabel="Configured Kata daemons" class="daemon-menu">
+  <MenuContent ariaLabel={menuLabel} class="daemon-menu">
     {#if account}
-      <dl class="account">
-        <dt>Account</dt>
-        <dd>{account}</dd>
-        {#if credential}<dt>Credential</dt>
-          <dd>{credential}</dd>{/if}
+      <!-- A menu may hold only items, so the account details carry no list
+           roles; the menu's label names the account instead. -->
+      <dl class="account" role="none">
+        <dt role="none">Account</dt>
+        <dd role="none">{account}</dd>
+        {#if credential}<dt role="none">Credential</dt>
+          <dd role="none">{credential}</dd>{/if}
       </dl>
     {/if}
     <MenuRadioGroup

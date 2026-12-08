@@ -82,21 +82,23 @@
     {#if data.projectLabel}<span class="node-project">{data.projectLabel}</span>{/if}
     <span class="node-id">{data.idLabel}</span>
   </span>
-  <Handle
-    class="graph-task-handle"
-    type="target"
-    position={resolvedTargetPosition}
-    isConnectable={false}
-    aria-hidden="true"
-  />
-  <Handle
-    class="graph-task-handle"
-    type="source"
-    position={resolvedSourcePosition}
-    isConnectable={false}
-    aria-hidden="true"
-  />
 </button>
+<!-- Svelte Flow renders each Handle as role="button", so the handles sit
+     beside the node's button rather than inside it. -->
+<Handle
+  class="graph-task-handle"
+  type="target"
+  position={resolvedTargetPosition}
+  isConnectable={false}
+  aria-hidden="true"
+/>
+<Handle
+  class="graph-task-handle"
+  type="source"
+  position={resolvedSourcePosition}
+  isConnectable={false}
+  aria-hidden="true"
+/>
 
 <style>
   /* A list row as a card: the status circle, the title, and the priority
@@ -247,13 +249,14 @@
     line-height: 1;
   }
 
+  /* Opaque tints keep AA contrast on a selected node's blue. */
   .priority-marker[data-priority='P0'] {
-    background: color-mix(in srgb, var(--accent-red) 14%, transparent);
+    background: color-mix(in srgb, var(--accent-red) 14%, var(--bg-surface));
     color: var(--accent-red);
   }
 
   .priority-marker[data-priority='P1'] {
-    background: color-mix(in srgb, var(--accent-amber) 14%, transparent);
+    background: color-mix(in srgb, var(--accent-amber) 14%, var(--bg-surface));
     color: var(--accent-amber);
   }
 

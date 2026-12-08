@@ -1964,7 +1964,9 @@
   }
 
   .row:focus-visible {
-    outline: none;
+    /* Inset so the ring stays inside the row frame's clipping. */
+    outline: var(--focus-ring);
+    outline-offset: -2px;
     background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
   }
 
@@ -2143,8 +2145,8 @@
   }
 
   .id-hover :global(.kit-copy-btn) {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
   }
 
   .graph-action {
@@ -2152,8 +2154,8 @@
     top: 50%;
     right: 8px;
     transform: translateY(-50%);
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border-radius: var(--radius-sm);
     display: inline-flex;
     align-items: center;
@@ -2178,7 +2180,11 @@
   .graph-action:focus-visible {
     background: var(--bg-inset);
     color: var(--accent-blue);
-    outline: none;
+  }
+
+  .graph-action:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 1px;
   }
 
   .cell-priority {
@@ -2202,13 +2208,15 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Opaque tints: a see-through tint takes on the blue of a selected or
+     focused row, which drops the label below AA contrast. */
   .priority-0 {
-    background: color-mix(in srgb, var(--accent-red) 14%, transparent);
+    background: color-mix(in srgb, var(--accent-red) 14%, var(--bg-surface));
     color: var(--accent-red);
   }
 
   .priority-1 {
-    background: color-mix(in srgb, var(--accent-amber) 14%, transparent);
+    background: color-mix(in srgb, var(--accent-amber) 14%, var(--bg-surface));
     color: var(--accent-amber);
   }
 

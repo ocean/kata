@@ -58,6 +58,10 @@ describe('KataDaemonSwitcher', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
     expect(screen.getByText('Example account')).not.toBeNull()
     expect(screen.getByText('Read-only')).not.toBeNull()
+    // The account sits outside the menu's items, so the menu's name carries it.
+    expect(
+      screen.getByRole('menu', { name: 'Configured Kata daemons, signed in as Example account' }),
+    ).not.toBeNull()
   })
 
   test('shows reconnecting status without replacing the active daemon label', () => {

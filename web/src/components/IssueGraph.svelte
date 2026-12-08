@@ -851,6 +851,15 @@
     stroke-dasharray: 6 4;
   }
 
+  /* Svelte Flow's grey attribution link falls below AA on both themes. */
+  :global(.kata-graph-pane .svelte-flow__attribution) {
+    background: var(--bg-surface);
+  }
+
+  :global(.kata-graph-pane .svelte-flow__attribution a) {
+    color: var(--text-muted);
+  }
+
   :global(.kata-graph-pane .svelte-flow__controls) {
     border: 1px solid var(--border-default);
     border-radius: 6px;

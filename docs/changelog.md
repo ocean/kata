@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -33,6 +33,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `closed` status, and each closed card shows why it was closed: Done, Won't
   do, Duplicate, Superseded, or No change needed. See
   [Work on a board](guide/web-ui.md#work-on-a-board).
+- The Web UI is easier to use from the keyboard and with a screen reader. A
+  task row focused from the keyboard, and its graph shortcut, now show a focus
+  ring instead of a faint tint. P0 and P1 priority labels keep readable
+  contrast on selected or focused rows and graph nodes. The board's card menu
+  and a row's copy-ID button are 24px targets. Task graph nodes no longer nest
+  controls inside one another, the daemon switcher menu holds only menu items
+  and names the signed-in account, and Settings on a phone keeps its heading
+  for screen readers.
 
 ## 0.25.0
 <small>2026-12-07</small>

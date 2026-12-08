@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    MEDIA,
     overlayScrollbars,
     SegmentedControl,
     SettingsSection,
@@ -7,6 +8,7 @@
     type TabItem,
   } from '@kenn-io/kit-ui'
   import type { Snippet } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import type { SettingsSectionID } from '../lib/router'
 
   interface Props {
@@ -42,6 +44,7 @@
     access,
     accessNotice,
   }: Props = $props()
+  const phone = new MediaQuery(MEDIA.medium)
 
   let accessVisited = $state(false)
   $effect(() => {
@@ -72,7 +75,9 @@
 </script>
 
 <div class="settings-view" bind:this={settingsView}>
-  <h2 class="settings-heading">Settings</h2>
+  <!-- On phones the tabs say where you are, so the heading is hidden from view
+       only; it stays the h2 above each section's h3. -->
+  <h2 class={phone.current ? 'kit-sr-only' : 'settings-heading'}>Settings</h2>
   <div
     class="settings-scroll"
     {@attach overlayScrollbars({ axis: 'y', host: settingsView, insetTop: tabList })}
@@ -319,9 +324,6 @@
   @media (max-width: 760px) {
     .settings-view :global(.inline-field) {
       flex-wrap: wrap;
-    }
-    .settings-heading {
-      display: none;
     }
 
     .settings-view :global(.kit-tabs__list) {
