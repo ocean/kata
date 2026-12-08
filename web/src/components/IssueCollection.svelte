@@ -2114,6 +2114,9 @@
     z-index: 2;
     display: flex;
     align-items: center;
+    /* Centred at its own height so it never paints over the row's inset
+       focus ring above and below it. */
+    align-self: center;
     justify-self: end;
     gap: 4px;
     padding-left: 6px;

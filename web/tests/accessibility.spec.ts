@@ -242,6 +242,14 @@ test('keyboard focus on a list row and its graph shortcut draws an outline', asy
   const focusedRow = (await second.evaluate((el) => el === document.activeElement)) ? second : first
   await expect(focusedRow).toBeFocused()
   expect(await outlineOf(focusedRow)).toEqual({ style: 'solid', visible: true })
+  // The short ID shown on focus must not paint over the ring.
+  const ringCovered = await focusedRow.evaluate((row) => {
+    const overlay = row.parentElement!.querySelector('.id-hover')!.getBoundingClientRect()
+    const top = row.getBoundingClientRect().top + 1
+    const hit = document.elementFromPoint(overlay.left + overlay.width / 2, top)
+    return hit !== row && !row.contains(hit)
+  })
+  expect(ringCovered).toBe(false)
 
   const graphAction = page.getByRole('button', { name: 'Open reachable graph' }).first()
   await page.keyboard.press('Shift')
