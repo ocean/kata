@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # HTTP API schema
@@ -434,6 +434,10 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.110.0` | Link writes refused because one project is a spoke and the other is not a spoke of the same hub return `409 link_server_mismatch` with `data.spoke_project` and `data.other_project`; link writes refused by a relay boundary return `409 relay_link_unsupported`. Both were `federated_read_only` before. See [Adopting an existing project](../operations/federation.md#adopting-an-existing-project). |
+| `0.109.0` | Adds `GET /api/v1/cron/jobs` and `GET /api/v1/cron/runs` across active authorized projects. Both run lists accept `reason` plus repeated `status`, `issue_uid`, `executor_label`, `teammate`, and `since` filters and echo them in `filters`; fleet responses label referenced projects. A cursor outside the selected history returns `404 not_found`. See [cron fleet reads](cron.md#read-cron-across-projects). |
+| `0.108.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` so operators can record an `unknown` outcome for abandoned running runs under their own attribution. |
+| `0.107.0` | Cron workflow steps accept `kind: "argv"` with a literal `argv` string array, gated by event feature `cron_workflow_argv_v1`. See [Workflow definitions](cron.md#workflow-definitions). |
 | `0.106.0` | Cron job and workflow responses include nullable `updated_by`, the actor of the winning definition event. Older daemons omit the field. |
 | `0.102.0` | Cron run summaries accept `reason`, `trigger`, `usage`, `steps` and `log_ref`. `GET /projects/{project_id}/cron/runs` accepts `reason`; older daemons ignore this query. |
 | `0.101.0` | `GET /api/v1/embeddings/local` can report `indexing.cause` while indexing fails. |
@@ -847,6 +851,22 @@ unavailable. A hub may also include `replay_events` carrying the assignment
 history needed to apply a renewal after the spoke missed earlier events. The
 spoke persists those prerequisites before the mutation events and omits them
 from the client-facing response.
+
+A forwarded timed claim shares one deadline across pushing pending spoke events,
+sending the claim to the hub, and synchronizing any cross-project move before
+applying the response locally. When a client sends `X-Kata-Request-Timeout-Ms`,
+the daemon leaves headroom inside that budget (up to 60 s) so it returns a
+structured response before the client drops the connection; callers without the
+header get a 15 s combined ceiling. If the deadline expires before the claim
+reaches the hub, the spoke returns `503 federation_offline` (or `429
+server_busy` when the hub refused with admission limits) naming the slow leg,
+project, and hub, with `sent: false` in `error.data`. Once the request has been
+written to the hub, a timeout returns `504 claim_pending` (`sent: true`,
+`pending: true`) and logs the slow leg in `daemon.log`. For `--if-unowned` timed
+claims, the spoke correlates ambiguous attempts with `X-Kata-Claim-Attempt` so
+retrying the same claim on that spoke recovers the assignment if the earlier
+attempt committed on the hub while still rejecting claims held by other sessions
+or spokes.
 
 ## Resolving projects inside mutations
 

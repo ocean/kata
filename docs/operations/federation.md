@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Federation
@@ -1561,11 +1561,15 @@ Choose `intent` based on what the local replica needs:
   local data.
 
 Before asking the helper for approval, Kata saves its candidate credential. If
-approval is pending, waiting for sign-in, or hit by a temporary failure, Kata
-retries the same request, including after a restart. A `denied` or `conflict`
-decision stops automatic authorization retries and shows up as a conflict in
-daemon health. Restarting does not clear that decision; remove the mapping and
-restart to release the saved request before you configure a new one.
+approval is pending, waiting for sign-in, denied, or hit by a temporary
+failure, Kata retries the same request with bounded exponential backoff,
+including after a restart. While denied, `kata federation status` reports the
+denied provider status and a pending `reconciliation` schedule; once access is
+granted on the hub, syncing resumes automatically without editing `config.toml`
+or removing local data. A `conflict` decision stops automatic authorization
+retries and shows up as a conflict in daemon health. Restarting does not clear
+a `conflict` decision; remove the mapping and restart to release the saved
+request before you configure a new one.
 
 After approval, ordinary sync uses the saved credential directly and does not
 run the helper for every task. The provider controls approval and whether
@@ -1574,8 +1578,20 @@ supplied expiry without displaying credentials or helper arguments.
 
 At startup, Kata does not contact the hub for a mapping whose binding already
 matches its approved credential, so new and changed mappings are not queued
-behind connected ones. The federation runner reports a hub that later refuses
-such a project in `sync_retry`.
+behind connected ones. When the hub later refuses a provider-managed credential
+with HTTP `401` or `403`, the federation runner reports it in `sync_retry` and
+asks the reconciler to check the saved request with the provider's read-only
+`confirm_ended` operation. If the provider cannot confirm that access ended,
+Kata keeps the saved credential and binding intact and lets `sync_retry` retry
+later. Once `confirm_ended` returns `released`, Kata records that confirmation,
+sends `release` for the ended request, mints a fresh request and candidate
+token, and authorizes the replacement automatically while keeping the local
+project, its tasks, cursors, and unsent local edits. Sync, direct pushes, and
+forwarded requests wait until the provider returns `ready`. If a rotated
+approval for a bound replica names a different actor than the binding, Kata
+refuses to save it as `ready` (`binding_conflict`) and keeps local edits
+unquarantined until the provider approves the bound actor or you leave and
+rejoin.
 
 If the helper cannot run, exits with an error, or answers with something Kata
 cannot read, the mapping stays pending with the category `provider_failed` and
@@ -1589,6 +1605,16 @@ before asking the provider to release that exact connection. If the provider is
 unavailable, cleanup stays pending until you retry the command when it is
 available. `--local-only` cannot discard a provider-owned request. Your local
 tasks remain available after disconnection.
+
+If unsent moved-task history blocks a leave, Kata asks the provider whether
+access has already ended. While access remains active or the provider cannot
+confirm it ended, Kata refuses the leave without releasing access. Once access
+has ended, Kata asks the provider to release it and finishes the disconnect
+when the provider confirms release, keeping local tasks and history. If cleanup
+fails, the leave stays pending, and running the same `leave` command retries it.
+The provider must support the read-only `confirm_ended` operation for this
+recovery. Removing the mapping instead, described next, retries cleanup in the
+background.
 
 Removing a provider mapping behaves differently from removing a catalog-admin
 mapping:
@@ -1627,9 +1653,11 @@ On restart, Kata:
    is already running finishes first, and new syncs wait for this step.
 
 Until the provider approves the new request, the replica cannot sync with the
-hub. Its local tasks stay readable. Pending approval and temporary failures
-retry as for a first approval. A `denied` decision keeps the replica and its
-data; restore the earlier intent and restart to ask for that access again.
+hub. Its local tasks stay readable. Pending approval, denials, and temporary
+failures retry as for a first approval. A `denied` decision keeps the replica
+and its data and recovers automatically once the requested access is granted;
+you can also restore the earlier intent and restart to ask for that access
+again.
 An approval for a different hub project is refused as `binding_conflict`, and
 the binding is unchanged. A switch also reports `binding_conflict`, and contacts
 no provider, while an interrupted `kata federation rebind` has left the binding
@@ -2092,6 +2120,16 @@ The hub stores a cross-project link event even when its peer issue has not
 arrived yet, and materializes the edge after both endpoint projects reach the
 same hub. Until then, the edge stays absent. Spoke projects that share links must use the same hub URL origin; different DNS names
 or IP aliases are separate federation groups by design.
+
+For projects without a relay, a link write is refused with
+`409 link_server_mismatch` when one of the two projects is a spoke and the
+other is not a spoke of the same hub URL; a disabled spoke binding still counts
+as a spoke. `data.spoke_project` names a spoke project of the link, and
+`data.other_project` names the project the error message asks to connect to
+that spoke's hub. The keys do not give the link direction. A link write refused
+by a relay boundary returns `409 relay_link_unsupported` without project names.
+For a create or edit, either refusal is about the link alone, so a client can
+retry without the link.
 
 Adoption snapshot events use the bound federation actor as their event actor.
 Kata preserves snapshot payload authors and comment authors, so adopted issues

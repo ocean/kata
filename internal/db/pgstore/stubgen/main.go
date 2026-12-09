@@ -89,6 +89,7 @@ var alreadyImplemented = map[string]bool{
 	"ClaimScreenView":     true, // store.go
 	"ReleaseScreenView":   true, // store.go
 	"ObserveCronRun":      true,
+	"ReapCronRun":         true,
 	"IssuePlanningDates":  true,
 	"CronRun":             true,
 	"ListCronRuns":        true,
@@ -99,6 +100,7 @@ var alreadyImplemented = map[string]bool{
 	"CronJob":             true,
 	"CronWorkflow":        true,
 	"CronWorkflowMetadata": true,
+	"ListAllCronJobs":     true,
 	"ListCronJobs":        true,
 	"ListCronWorkflows":   true,
 	"ListCronJobVersions": true, // cron_versions.go

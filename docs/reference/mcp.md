@@ -377,29 +377,26 @@ permission to invoke it.
 
 ## Progressive tool catalog
 
-At startup, the catalog exposes read-only section loaders and `kata_skills`.
+At startup, `kata mcp serve` exposes issue discovery and mutation tools,
+read-only section loaders, and `kata_skills`.
 Starting in Kata 0.23.0, it also exposes `kata_search_tools`. Kata 0.23.0 and
 0.24.0 use the dotted names `kata.skills` and `kata.search_tools`; Kata 0.25.0
-and later use underscores. Call the
-loader you need, then
+and later use underscores. For other sections, call the loader you need, then
 refresh the tool list when the server sends the standard
-`notifications/tools/list_changed` notification. That keeps only the detailed
-typed tools for your current task in the model context instead of loading
-every tool up front.
+`notifications/tools/list_changed` notification. This adds their detailed typed
+tools to the catalog without loading every section up front.
 
 The first `tools/list` from the workspace-bound default `kata mcp serve` is
-about 23 KB for 20 tools. With every default-available section loaded, it
-grows to about 271 KB for 112 tools, with output schemas accounting for about
-two thirds. A test keeps these catalogs under 24 KB and 289 KB, including
-every section loader. Detailed storage, team, and token tools require startup
-flags and fall outside these default catalogs.
+about 92 KB for 37 tools. With every default-available section loaded, it
+grows to about 310 KB for 124 tools. Detailed storage, team, and token tools
+require startup flags and fall outside these default catalogs.
 
 | Loader | Detailed tools |
 | --- | --- |
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
 | `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
 | `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
-| `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
+| `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
 | `kata_load_issue_lifecycle` | `kata_close`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
 | `kata_load_leases` | `kata_lease_status`, `kata_lease`, `kata_lease_force_release`, `kata_lease_steal` |
 | `kata_load_projects` | `kata_projects`, `kata_project_show`, `kata_project_create`, `kata_project_update`, `kata_project_merge`, `kata_project_remove`, `kata_project_restore`, `kata_project_purge` |
@@ -511,7 +508,8 @@ loader call with no priming hook required. All loaders remain available and
 idempotent, so clients can still load other sections progressively. To keep
 the default loader-only initial catalog, omit the setting or set
 `startup_sections = []`. These settings apply only to the daemon mount;
-`kata mcp serve` always uses progressive loading.
+`kata mcp serve` starts with issue discovery and mutation tools and loads other
+sections progressively.
 
 ## Native cron through MCP
 
@@ -523,7 +521,7 @@ instead.
 | Purpose | Tools |
 | --- | --- |
 | Discovery and identity | `kata_cron_capabilities`, `kata_cron_new_uid` |
-| Jobs | `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate` |
+| Jobs | `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate` |
 | Workflows | `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate` |
 | Pause and discard | `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume` |
 | Runtime requests | `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list` |
@@ -565,6 +563,16 @@ coincidences were found. `skipped` and `truncated` describe incomplete work;
 collisions do not change validity or tool success.
 
 `kata_cron_run_stats` summarizes retained runs by time window, job, or workflow; see [Run statistics](cron.md#run-statistics) for its inputs and limits.
+
+`kata_cron_job_history` reads locally retained job definition history. Pass the
+full `uid` and, in multi-project modes, `project`. It defaults to 20 versions;
+`limit` accepts 1 through 100. Pass `next_before_event_uid` as
+`before_event_uid` for the next live page. Set `diff: true` for exact changes
+against the next older available version; omit it to leave changes out. An
+unsupported definition remains visible but cannot be compared. Paging and
+retention follow the [definition history reference](cron.md#definition-history).
+If a lookahead fails, the tool returns an error without a partial page.
+MCP history covers jobs; use the CLI or HTTP API for workflow history.
 
 `kata_cron_runs` defaults to 20 records, accepts `limit` from 1 through 100,
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
